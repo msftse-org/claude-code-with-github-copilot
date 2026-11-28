@@ -1,0 +1,40 @@
+# CCGC gateway on one Mac, for evaluation: the same signed LiteLLM image,
+# environment, config file, Anthropic routing hook, and Copilot placeholder as
+# infra/terraform/container_apps.tf. Served only on https://localhost:4443.
+# Copy this file to a private directory first; see deploy/local/README.md.
+name: ccgc-local
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    env_file: postgres.env
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+      interval: 5s
+      retries: 20
+  litellm:
+    # Keep in step with infra/solution.json litellm.image.
+    image: ghcr.io/berriai/litellm:v1.111.0@sha256:ce00096d012719d58c52cecfa373f7c6256dd1b0ff08f6fa607e10e9628f1f46
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file: litellm.env
+    environment:
+      STORE_MODEL_IN_DB: "True"
+      PROXY_BASE_URL: https://localhost:4443
+      GITHUB_COPILOT_TOKEN_DIR: /var/run/ccgc/github-copilot
+      CONFIG_FILE_PATH: /var/run/ccgc/litellm/config.yaml
+    # TLS is the one local-only difference: Azure Container Apps terminates TLS
+    # in front of the container, and Claude Code requires an HTTPS gateway.
+    command: ["--port", "4000", "--ssl_certfile_path", "/var/run/ccgc/tls/cert.pem", "--ssl_keyfile_path", "/var/run/ccgc/tls/key.pem"]
+    volumes:
+      - ./litellm:/var/run/ccgc/litellm:ro
+      - ./github-copilot:/var/run/ccgc/github-copilot:ro
+      - ./tls:/var/run/ccgc/tls:ro
+    ports:
+      - "127.0.0.1:4443:4000"
+volumes:
+  pgdata:

@@ -1,0 +1,10 @@
+Redraw this architecture diagram as a polished, professional enterprise infographic in a clean flat isometric-light style, 3:2 landscape, white background. Keep the exact same topology, components, arrows and text labels; do not add, remove or rename anything.
+
+Three grouped zones from left to right:
+1. "Employee Mac": "Claude Code / Desktop" (unmodified client) with a dashed "apiKeyHelper" arrow down to "macOS Keychain" (personal 90-day key).
+2. "Azure · private VNet": "LiteLLM gateway" (Container Apps · 1.111.0) -> "NAT gateway" (static egress IP); LiteLLM has arrows down to "PostgreSQL" (keys, tokens) and "Key Vault" (secrets).
+3. "GitHub": "GitHub Actions" (CCGC employee access) with a dashed "enroll / revoke" arrow to LiteLLM gateway, and "GitHub Copilot API" (Claude models + MCP).
+Outside on the right: "Anthropic API" (employee's claude.ai plan).
+
+Arrows: Claude Code -> LiteLLM gateway labelled "HTTPS · personal key" (solid green, main path); NAT gateway -> GitHub Copilot API labelled "own Copilot token" (solid green, main path); NAT gateway -> Anthropic API labelled "web search · ccgc-anthropic/*" (dashed purple, optional).
+Title at top: "Claude Code on GitHub Copilot". Use crisp, correctly spelled, legible sans-serif text. Make the green default path visually dominant and the Anthropic path clearly optional.

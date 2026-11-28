@@ -71,6 +71,8 @@ the image are illustrative, not the supported catalog.
 | [`scripts/employee-access.mjs`](scripts/employee-access.mjs) | `npm run access`: the same enrollment and revocation from an administrator's computer, using the deploy secrets file |
 | [`scripts/ccgc-enterprise-macos.sh`](scripts/ccgc-enterprise-macos.sh) | Standalone employee setup for macOS: `enroll`, `doctor`, `models`, `configure`, and `token` (Claude's key helper). It has no gateway built in. |
 | [`scripts/build-installer.mjs`](scripts/build-installer.mjs) | `npm run installer`: builds the employee setup file, the macOS script with a deployment's LiteLLM URL built in |
+| [`deploy/local/`](deploy/local) | Run the gateway on one Mac with Docker, for evaluation: the same image and config, a localhost-only certificate |
+| [`docs/anthropic-routing/`](docs/anthropic-routing) | Architecture diagram, explainer, and a live feature validation report for Anthropic routing |
 | [`test/`](test) | Synthetic tests for every script |
 
 ## Getting started
@@ -154,7 +156,8 @@ else stays on that employee's Copilot connection.
   is always loaded but does nothing until both of these exist:
   - the routes, created with `deploy.mjs --anthropic-routes true`;
   - a per-employee grant (`anthropic_routing`).
-  See the [runbook](docs/ENTERPRISE.md#optional-anthropic-routing).
+  See the [runbook](docs/ENTERPRISE.md#optional-anthropic-routing), and the
+  [diagram, explainer, and feature validation](docs/anthropic-routing/README.md).
 - The Anthropic routes hold no credential and no API host, so there is no
   shared Anthropic account. LiteLLM forwards only the employee's own claude.ai
   sign-in, and only to Anthropic. A request that needs Anthropic is refused
