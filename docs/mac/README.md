@@ -359,7 +359,9 @@ Desktop preferences are retained, and changed files get private
 It selects Gateway mode with the enrolled LiteLLM URL, bearer authentication,
 and model discovery, and uses the installed helper's `token` command as the
 credential helper; it contains no key. It also lists the approved GitHub Copilot
-models in `inferenceModels`, which Desktop uses as its model picker. Desktop has
+models in `inferenceModels`, which Desktop uses as its model picker. Each entry
+sets `labelOverride` to the model ID, so the picker shows the gateway names such
+as `claude-opus-5.5` instead of Desktop's shortened "Opus 5.5". Desktop has
 no claude.ai sign-in, so `ccgc-anthropic/*` routes are never offered there. Run
 `configure` after IT changes the model catalog; `doctor` reports the mismatch.
 Quit and reopen Desktop after the script

@@ -539,7 +539,10 @@ test('standalone default enrollment opens GitHub and installs a verified direct 
     assert.deepEqual(desktop.inferenceCredentialHelperArgs, [
       join(home, '.local/share/ccgc/enterprise/ccgc-enterprise-macos.sh'), 'token',
     ]);
-    assert.deepEqual(desktop.inferenceModels, [{ name: 'claude-sonnet-5.5' }, { name: 'claude-haiku-4.5' }]);
+    assert.deepEqual(desktop.inferenceModels, [
+      { name: 'claude-sonnet-5.5', labelOverride: 'claude-sonnet-5.5' },
+      { name: 'claude-haiku-4.5', labelOverride: 'claude-haiku-4.5' },
+    ]);
     assert.equal(await readFile(join(home, 'helper-token'), 'utf8'), `${standaloneKey}\n`);
     assert.equal(await readFile(join(home, 'keychain', `ccgc.remote.${profile.keychainId}`), 'utf8'), standaloneKey);
     const events = await readFile(join(home, 'events'), 'utf8');
@@ -582,7 +585,8 @@ verify_desktop_config https://gateway.example
     for (const inferenceModels of [
       undefined,
       [...active.inferenceModels, { name: 'ccgc-anthropic/claude-sonnet-5.5' }],
-      [{ name: 'claude-haiku-4.5' }, { name: 'claude-sonnet-5.5' }],
+      [...active.inferenceModels].reverse(),
+      active.inferenceModels.map(({ name }: { name: string }) => ({ name })),
     ]) {
       await writeFile(activePath, JSON.stringify({ ...active, inferenceModels }));
       await assert.rejects(verifyDesktop(), /Desktop model list does not match the approved GitHub Copilot models/);
@@ -727,8 +731,10 @@ test('Anthropic routing enrollment keeps Copilot for normal requests and uses th
     assert.ok(settings.permissions.allow.includes('mcp__github__github-web_search'));
     assert.equal((await stat(settingsPath)).mode & 0o777, 0o600);
     assert.equal(desktop.inferenceCredentialHelper, '/bin/bash', 'Claude Desktop keeps the Copilot credential helper');
-    assert.deepEqual(desktop.inferenceModels, [{ name: 'claude-sonnet-5.5' }, { name: 'claude-haiku-4.5' }],
-      'Claude Desktop has no Claude sign-in, so it lists only the Copilot models');
+    assert.deepEqual(desktop.inferenceModels, [
+      { name: 'claude-sonnet-5.5', labelOverride: 'claude-sonnet-5.5' },
+      { name: 'claude-haiku-4.5', labelOverride: 'claude-haiku-4.5' },
+    ], 'Claude Desktop has no Claude sign-in, so it lists only the Copilot models');
     assert.match(result.stdout, /Anthropic routing is on: web search and these models use your own Claude subscription: ccgc-anthropic\/claude-sonnet-5\.5, ccgc-anthropic\/claude-haiku-4\.5\n/);
     assert.match(result.stdout, /claude --model ccgc-anthropic\/claude-sonnet-5\.5/);
     assert.match(result.stdout, /Anthropic models \(your own Claude subscription\): ccgc-anthropic\/claude-sonnet-5\.5, ccgc-anthropic\/claude-haiku-4\.5\n/);
@@ -762,8 +768,10 @@ test('Anthropic routing enrollment keeps Copilot for normal requests and uses th
     const reconfigured = await runStandalone(home, 'hybrid', { CCGC_TEST_AUTH: signedIn }, hybridConfigureHarness);
     assert.doesNotMatch(reconfigured.stderr, /Enter 1 or 2/);
     assert.match(reconfigured.stdout, /CCGC doctor passed/);
-    assert.deepEqual(JSON.parse(await readFile(activePath, 'utf8')).inferenceModels,
-      [{ name: 'claude-sonnet-5.5' }, { name: 'claude-haiku-4.5' }]);
+    assert.deepEqual(JSON.parse(await readFile(activePath, 'utf8')).inferenceModels, [
+      { name: 'claude-sonnet-5.5', labelOverride: 'claude-sonnet-5.5' },
+      { name: 'claude-haiku-4.5', labelOverride: 'claude-haiku-4.5' },
+    ]);
     const switched = await runStandalone(home, 'hybrid', { CCGC_TEST_AUTH: signedIn }, gatewayReenrollHarness);
     assert.doesNotMatch(switched.stderr, /Enter 1 or 2/);
     assert.doesNotMatch(switched.stdout, /Anthropic routing/);

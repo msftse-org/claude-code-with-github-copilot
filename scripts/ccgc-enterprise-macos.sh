@@ -836,8 +836,9 @@ fail_no_anthropic_routes() {
 }
 
 # Claude Desktop has no claude.ai sign-in, so it must not list ccgc-anthropic/*
-# routes. A non-empty inferenceModels list replaces Desktop's discovered picker;
-# discovery then only supplies display names.
+# routes. A non-empty inferenceModels list replaces Desktop's discovered picker.
+# Without labelOverride Desktop would relabel each ID (claude-opus-5.5 as
+# "Opus 5.5"), so the picker keeps the exact gateway model names.
 desktop_models_json() {
   local profile="$1"
   local index=0
@@ -847,7 +848,7 @@ desktop_models_json() {
     index=$(( index + 1 ))
     [[ "$model" =~ ^claude-[a-z0-9.-]+$ ]] || continue
     [ "$list" = '[' ] || list="${list},"
-    list="${list}{\"name\":\"${model}\"}"
+    list="${list}{\"name\":\"${model}\",\"labelOverride\":\"${model}\"}"
   done
   [ "$list" != '[' ] || fail 'enterprise profile has no GitHub Copilot models for Claude Desktop'
   printf '%s]' "$list"
@@ -1012,7 +1013,8 @@ verify_desktop_config() {
       fail 'Claude Desktop has conflicting gateway configuration; run configure or contact IT'
   done
   while model="$(json_raw "$PROFILE_PATH" "models.$index")"; do
-    [ "$(json_raw "$DESKTOP_ACTIVE_PATH" "inferenceModels.$index.name" || true)" = "$model" ] ||
+    [ "$(json_raw "$DESKTOP_ACTIVE_PATH" "inferenceModels.$index.name" || true)" = "$model" ] &&
+    [ "$(json_raw "$DESKTOP_ACTIVE_PATH" "inferenceModels.$index.labelOverride" || true)" = "$model" ] ||
       fail 'Claude Desktop model list does not match the approved GitHub Copilot models; run configure, then restart Desktop'
     index=$(( index + 1 ))
   done
