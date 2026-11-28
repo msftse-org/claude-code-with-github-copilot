@@ -124,7 +124,8 @@ on your own Claude subscription. Sign in first with 'claude auth login'; this
 script never signs in for you. In this mode the personal LiteLLM key is also
 saved in the private (0600) Claude Code settings file as a request header,
 because Claude Code sends your Claude sign-in instead of the credential helper.
-Claude Desktop keeps the GitHub Copilot setup. Run enroll again without the
+Claude Desktop has no Claude sign-in, so it keeps the GitHub Copilot setup and
+lists only the GitHub Copilot models. Run enroll again without the
 option to switch back; configure and doctor keep the mode you enrolled with.
 EOF
 }
@@ -526,9 +527,20 @@ desktop_needs_reset() {
     json_is_empty_object "$path" || return 0
   done
   ! json_is_empty_object "$active" || return 1
-  [ "$(/usr/bin/plutil -convert xml1 -o - "$active" 2>/dev/null)" = \
-    "$(/usr/bin/plutil -convert xml1 -o - "$desired" 2>/dev/null)" ] && return 1
+  [ "$(desktop_profile_xml "$active")" = "$(desktop_profile_xml "$desired")" ] && return 1
   return 0
+}
+
+# The model list is always rewritten from the verified profile, so it is not
+# configuration from another setup.
+desktop_profile_xml() {
+  local copy
+  copy="$(/usr/bin/mktemp "${TMPDIR:-/tmp}/ccgc-desktop-compare.XXXXXX")" ||
+    fail 'could not create a private temporary file'
+  /bin/cp "$1" "$copy"
+  /usr/bin/plutil -remove inferenceModels "$copy" >/dev/null 2>&1 || true
+  /usr/bin/plutil -convert xml1 -o - "$copy" 2>/dev/null || true
+  /bin/rm -f "$copy"
 }
 
 confirm_fresh_start() {
@@ -823,15 +835,37 @@ fail_no_anthropic_routes() {
   fail 'this personal key has no Anthropic routes; ask IT to enroll you with anthropic_routing, or enroll again without --anthropic-routing'
 }
 
+# Claude Desktop has no claude.ai sign-in, so it must not list ccgc-anthropic/*
+# routes. A non-empty inferenceModels list replaces Desktop's discovered picker;
+# discovery then only supplies display names.
+desktop_models_json() {
+  local profile="$1"
+  local index=0
+  local model
+  local list='['
+  while model="$(json_raw "$profile" "models.$index")"; do
+    index=$(( index + 1 ))
+    [[ "$model" =~ ^claude-[a-z0-9.-]+$ ]] || continue
+    [ "$list" = '[' ] || list="${list},"
+    list="${list}{\"name\":\"${model}\"}"
+  done
+  [ "$list" != '[' ] || fail 'enterprise profile has no GitHub Copilot models for Claude Desktop'
+  printf '%s]' "$list"
+}
+
 prepare_desktop_config() {
   local gateway="$1"
   local output="$2"
+  local profile="${3-}"
   printf '{"inferenceProvider":"gateway","inferenceGatewayAuthScheme":"bearer","inferenceCredentialKind":"helper-script","modelDiscoveryEnabled":true}\n' >"$output"
   /usr/bin/plutil -insert inferenceGatewayBaseUrl -string "$gateway" "$output"
   /usr/bin/plutil -insert inferenceCredentialHelper -string /bin/bash "$output"
   /usr/bin/plutil -insert inferenceCredentialHelperArgs -json '[]' "$output"
   /usr/bin/plutil -insert inferenceCredentialHelperArgs.0 -string "$INSTALL_PATH" "$output"
   /usr/bin/plutil -insert inferenceCredentialHelperArgs.1 -string token "$output"
+  if [ -n "$profile" ]; then
+    /usr/bin/plutil -insert inferenceModels -json "$(desktop_models_json "$profile")" "$output"
+  fi
   /usr/bin/plutil -convert json "$output"
 }
 
@@ -930,6 +964,8 @@ prepare_desktop_install() {
       /usr/bin/plutil -insert inferenceCredentialHelperArgs -json \
         "$(json_array "$tmp_dir/desktop.json" inferenceCredentialHelperArgs)" "$tmp_dir/desktop-active.json"
       /usr/bin/plutil -insert modelDiscoveryEnabled -bool true "$tmp_dir/desktop-active.json"
+      /usr/bin/plutil -insert inferenceModels -json \
+        "$(json_array "$tmp_dir/desktop.json" inferenceModels)" "$tmp_dir/desktop-active.json"
     fi
   else
     id="$(/usr/bin/uuidgen | lowercase)"
@@ -952,7 +988,8 @@ prepare_desktop_install() {
 }
 
 verify_desktop_config() {
-  local gateway="$1" key
+  local gateway="$1" key model
+  local index=0
   desktop_installed || return 0
   require_local_desktop_policy
   require_desktop_paths
@@ -970,10 +1007,17 @@ verify_desktop_config() {
     [ "$(json_raw "$DESKTOP_ACTIVE_PATH" modelDiscoveryEnabled || true)" = true ] &&
     [ "$(json_raw "$DESKTOP_DATA_PATH/claude_desktop_config.json" deploymentMode || true)" = 3p ] ||
       fail 'Claude Desktop gateway or credential helper is outdated; run configure, then restart Desktop'
-  for key in bootstrapUrl selfHostedUrl inferenceGatewayApiKey inferenceGatewayOidc inferenceCustomHeaders inferenceModels; do
+  for key in bootstrapUrl selfHostedUrl inferenceGatewayApiKey inferenceGatewayOidc inferenceCustomHeaders; do
     ! /usr/bin/plutil -type "$key" "$DESKTOP_ACTIVE_PATH" >/dev/null 2>&1 ||
       fail 'Claude Desktop has conflicting gateway configuration; run configure or contact IT'
   done
+  while model="$(json_raw "$PROFILE_PATH" "models.$index")"; do
+    [ "$(json_raw "$DESKTOP_ACTIVE_PATH" "inferenceModels.$index.name" || true)" = "$model" ] ||
+      fail 'Claude Desktop model list does not match the approved GitHub Copilot models; run configure, then restart Desktop'
+    index=$(( index + 1 ))
+  done
+  [ "$index" -gt 0 ] && ! /usr/bin/plutil -type "inferenceModels.$index" "$DESKTOP_ACTIVE_PATH" >/dev/null 2>&1 ||
+    fail 'Claude Desktop model list does not match the approved GitHub Copilot models; run configure, then restart Desktop'
 }
 
 backup_desktop_library() {
@@ -1509,7 +1553,7 @@ enroll() {
   default_model="$(json_value "$tmp_dir/verified-profile.json" models.0)"
   verify_gateway_access "$gateway" "$api_key" "$default_model" "$tmp_dir"
   prepare_settings "$gateway" "$default_model" "$tmp_dir/settings.json" "$enrollment_mode" "$api_key"
-  prepare_desktop_config "$gateway" "$tmp_dir/desktop.json"
+  prepare_desktop_config "$gateway" "$tmp_dir/desktop.json" "$tmp_dir/verified-profile.json"
   prepare_desktop_install "$tmp_dir" "$enrollment_mode"
   verify_github_mcp "$gateway" "$api_key" "$tmp_dir"
   /usr/bin/plutil -insert githubMcpEnabled -bool true "$tmp_dir/verified-profile.json"
@@ -1637,7 +1681,7 @@ configure() {
   reset_fresh_start_state
   preflight_fresh_start "$gateway" routing configure
   prepare_settings "$gateway" "$default_model" "$tmp_dir/settings.json" routing "$api_key"
-  prepare_desktop_config "$gateway" "$tmp_dir/desktop.json"
+  prepare_desktop_config "$gateway" "$tmp_dir/desktop.json" "$PROFILE_PATH"
   prepare_desktop_install "$tmp_dir" routing
   /bin/cp "$PROFILE_PATH" "$tmp_dir/verified-profile.json"
   ensure_github_cli_login "$(json_value "$PROFILE_PATH" githubLogin)"

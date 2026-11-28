@@ -166,7 +166,8 @@ else stays on that employee's Copilot connection.
   personal key in a `x-litellm-api-key` header in `~/.claude/settings.json`
   (mode `0600`). It also sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, so Bash and
   other tool processes do not inherit that header. Claude Desktop stays on
-  Copilot.
+  Copilot: it has no claude.ai sign-in, so setup gives it only the Copilot
+  models instead of every model the key can discover.
 - This is a deliberate exception to the Copilot-only design. Routed requests
   use the employee's Anthropic plan limits and Anthropic's data terms, and
   bypass Copilot policy. Get company approval before you grant it.

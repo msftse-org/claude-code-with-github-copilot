@@ -313,8 +313,9 @@ The doctor fails closed and reports the first actionable problem. It verifies:
 - the approved model ID and human-readable discovery name
 - the Sonnet 5.5 128K output limit
 - one real bounded inference response
-- Desktop's saved gateway, credential helper, discovery setting, and local
-  third-party mode when Desktop is installed
+- Desktop's saved gateway, credential helper, discovery setting, model list
+  (exactly the approved GitHub Copilot models), and local third-party mode when
+  Desktop is installed
 
 It never prints the personal key.
 
@@ -357,7 +358,11 @@ Desktop preferences are retained, and changed files get private
 
 It selects Gateway mode with the enrolled LiteLLM URL, bearer authentication,
 and model discovery, and uses the installed helper's `token` command as the
-credential helper; it contains no key. Quit and reopen Desktop after the script
+credential helper; it contains no key. It also lists the approved GitHub Copilot
+models in `inferenceModels`, which Desktop uses as its model picker. Desktop has
+no claude.ai sign-in, so `ccgc-anthropic/*` routes are never offered there. Run
+`configure` after IT changes the model catalog; `doctor` reports the mismatch.
+Quit and reopen Desktop after the script
 finishes. No manual import, replacement key, or repeat GitHub approval is needed
 for this configuration update. The script does not forcibly close active sessions.
 
@@ -426,6 +431,7 @@ Do not delete or edit the profile to bypass an identity conflict.
 
 | Symptom | Action |
 |---|---|
+| Desktop: `This session uses Anthropic model ccgc-anthropic/..., but Claude Code is not signed in to claude.ai` | Desktop set up by an earlier script listed every model on the key. Run `configure`, quit and reopen Desktop, then pick a `claude-*` model. Desktop now lists only GitHub Copilot models; use `ccgc-anthropic/*` models from Claude Code. |
 | Desktop cannot load the organization's model list | Run the updated script's `configure` command, then quit and reopen Desktop. It replaces stale local gateway URLs and retired credential-helper paths without re-enrollment. If policy is managed, contact IT. |
 | LiteLLM health check fails | Ask IT to check gateway reachability and confirm `/health/readiness` reports `status: healthy` and `db: connected`. A gateway health failure does not require a new personal key. |
 | `the supplied LiteLLM key has expired` | The personal key passed its expiry. Ask IT to run the enrollment workflow again and use the new key. |
@@ -529,7 +535,9 @@ What changes on your Mac in this mode:
   processes.
 - The built-in `WebSearch` tool is allowed. GitHub MCP web search stays
   available too.
-- Claude Desktop keeps the GitHub Copilot setup.
+- Claude Desktop keeps the GitHub Copilot setup and lists only the GitHub
+  Copilot models. Desktop has no claude.ai sign-in, so `ccgc-anthropic/*`
+  models work only in Claude Code (`claude --model ccgc-anthropic/<model>`).
 - `configure` and `doctor` keep this mode. To switch back to GitHub Copilot
   only, run `enroll` again without `--anthropic-routing`. Older settings
   backups have the key removed.
