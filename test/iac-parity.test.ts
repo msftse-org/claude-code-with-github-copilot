@@ -60,3 +60,32 @@ test('Bicep, Terraform, and deploy.mjs share defaults, outputs, and solution set
   assert.match(settings.litellm.image, /^ghcr\.io\/berriai\/litellm:v[\d.]+@sha256:[0-9a-f]{64}$/);
   for (const source of [await bicepSource(), await terraformSource()]) assert.equal(source.includes('ghcr.io/'), false);
 });
+
+test('Bicep and Terraform mount every LiteLLM config file at the same path', async () => {
+  const files = (await readdir(join(infra, 'litellm'))).sort();
+  assert.deepEqual(files, ['ccgc_anthropic_routing.py', 'config.yaml']);
+  const bicep = await bicepSource();
+  const terraform = await terraformSource();
+  for (const file of files) {
+    assert.ok(bicep.includes(`loadTextContent('../litellm/${file}')`), `Bicep does not load ${file}`);
+    assert.ok(terraform.includes(`file("\${path.module}/../litellm/${file}")`), `Terraform does not load ${file}`);
+    assert.ok(bicep.includes(`path: '${file}'`), `Bicep does not mount ${file}`);
+    assert.ok(terraform.includes(`path      = "${file}"`), `Terraform does not mount ${file}`);
+  }
+  assert.match(bicep, /^var litellmConfigDir = '\/var\/run\/ccgc\/litellm'$/m);
+  assert.match(terraform, /^\s+litellm_config_dir\s+= "\/var\/run\/ccgc\/litellm"$/m);
+});
+
+test('The local Docker kit runs the solution image with the same LiteLLM environment and mounts', async () => {
+  const settings = JSON.parse(await readFile(join(infra, 'solution.json'), 'utf8'));
+  const compose = await readFile(join(infra, '..', 'deploy', 'local', 'compose.yaml'), 'utf8');
+  assert.ok(compose.includes(`    image: ${settings.litellm.image}\n`), 'deploy/local/compose.yaml must pin infra/solution.json litellm.image');
+  for (const line of [
+    'STORE_MODEL_IN_DB: "True"',
+    'GITHUB_COPILOT_TOKEN_DIR: /var/run/ccgc/github-copilot',
+    'CONFIG_FILE_PATH: /var/run/ccgc/litellm/config.yaml',
+    '- ./litellm:/var/run/ccgc/litellm:ro',
+    '- ./github-copilot:/var/run/ccgc/github-copilot:ro',
+    '- "127.0.0.1:4443:4000"',
+  ]) assert.ok(compose.includes(line), `deploy/local/compose.yaml is missing ${line}`);
+});

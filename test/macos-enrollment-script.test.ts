@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -140,6 +140,9 @@ printf 'preflight-ok\\n'
     assert.equal((await run({ CCGC_TEST_DESKTOP: '1' })).stdout.trim(), 'preflight-ok');
     await writeFile(join(library, `${activeId}.json`), JSON.stringify(desired), { mode: 0o600 });
     assert.equal((await run({ CCGC_TEST_DESKTOP: '1' })).stdout.trim(), 'preflight-ok');
+    await writeFile(join(library, `${activeId}.json`), JSON.stringify({ ...desired, inferenceModels: [{ name: 'claude-sonnet-5.5' }] }), { mode: 0o600 });
+    assert.equal((await run({ CCGC_TEST_DESKTOP: '1' })).stdout.trim(), 'preflight-ok', 'the managed model list is not leftover configuration');
+    await writeFile(join(library, `${activeId}.json`), JSON.stringify(desired), { mode: 0o600 });
     await writeFile(join(library, `${defaultId}.json`), '{"inferenceGatewayApiKey":"old-virtual-key"}', { mode: 0o600 });
     await expectPrompt({ CCGC_TEST_DESKTOP: '1' }, /Claude Desktop gateway profiles/);
     assert.equal((await run({ CCGC_TEST_DESKTOP: '1', CCGC_TEST_PREFLIGHT_MODE: 'routing' })).stdout.trim(), 'preflight-ok');
@@ -393,13 +396,30 @@ async function standaloneFixture(mode: string): Promise<string> {
   const connection = { connections: [{
     credential_name: standaloneCredential, provider: 'github_copilot', connected: true, github_login: 'Example-User',
   }] };
-  const routes = { data: [{
+  const routes: { data: Array<{ model_name: string; litellm_params: Record<string, unknown> }> } = { data: [{
     model_name: 'claude-sonnet-5.5',
     litellm_params: { model: 'github_copilot/claude-sonnet-5.5', litellm_credential_name: standaloneCredential },
   }, {
     model_name: 'claude-haiku-4.5',
     litellm_params: { model: 'github_copilot/claude-haiku-4.5', litellm_credential_name: standaloneCredential },
   }] };
+  const models = { data: [{ id: 'claude-sonnet-5.5' }, { id: 'claude-haiku-4.5' }] };
+  if (mode.startsWith('hybrid') && mode !== 'hybrid-no-routes') {
+    // Shape of LiteLLM 1.111.0 /v1/model/info for an employee key: secrets are masked as null.
+    for (const id of ['claude-sonnet-5.5', 'claude-haiku-4.5']) {
+      models.data.push({ id: `ccgc-anthropic/${id}` });
+      routes.data.push({ model_name: `ccgc-anthropic/${id}`, litellm_params: {
+        model: `anthropic/${id.replaceAll('.', '-')}`, custom_llm_provider: 'anthropic',
+        api_base: mode === 'hybrid-unsafe-route' ? 'https://relay.example' : null, api_key: null, litellm_credential_name: null,
+      } });
+    }
+  }
+  if (mode === 'hybrid-extra-model') {
+    models.data.push({ id: 'relay-model' });
+    routes.data.push({ model_name: 'relay-model', litellm_params: {
+      model: 'anthropic/claude-sonnet-5-5', custom_llm_provider: 'anthropic', api_base: 'https://relay.example',
+    } });
+  }
   if (mode === 'wrong-account') poll.github_login = 'another-user';
   if (mode === 'wrong-owner') key.info.user_id = '99999999-2222-4333-8444-555555555555';
   if (mode === 'wrong-connection') connection.connections[0]!.github_login = 'another-user';
@@ -435,7 +455,7 @@ async function standaloneFixture(mode: string): Promise<string> {
       user_id: standaloneUser, user_role: 'internal_user', user_alias: 'example-user',
       metadata: { github_login: 'example-user' },
     } },
-    models: { data: [{ id: 'claude-sonnet-5.5' }, { id: 'claude-haiku-4.5' }] },
+    models,
     probe: { model: 'claude-sonnet-5.5', content: [{ type: 'text', text: 'CCGC_CLIENT_READY' }] },
   };
   for (const [name, value] of Object.entries(fixtures)) {
@@ -519,6 +539,10 @@ test('standalone default enrollment opens GitHub and installs a verified direct 
     assert.deepEqual(desktop.inferenceCredentialHelperArgs, [
       join(home, '.local/share/ccgc/enterprise/ccgc-enterprise-macos.sh'), 'token',
     ]);
+    assert.deepEqual(desktop.inferenceModels, [
+      { name: 'claude-sonnet-5.5', labelOverride: 'claude-sonnet-5.5' },
+      { name: 'claude-haiku-4.5', labelOverride: 'claude-haiku-4.5' },
+    ]);
     assert.equal(await readFile(join(home, 'helper-token'), 'utf8'), `${standaloneKey}\n`);
     assert.equal(await readFile(join(home, 'keychain', `ccgc.remote.${profile.keychainId}`), 'utf8'), standaloneKey);
     const events = await readFile(join(home, 'events'), 'utf8');
@@ -552,13 +576,24 @@ test('standalone default enrollment opens GitHub and installs a verified direct 
     }
     assert.equal(await readFile(join(home, 'keychain/previous-key'), 'utf8'), 'previous-personal-key');
     assert.deepEqual(await readdir(join(home, 'temp')), []);
-    active.inferenceCredentialHelper = '/old/node';
-    await writeFile(join(library, `${meta.appliedId}.json`), JSON.stringify(active));
-    await assert.rejects(exec('/bin/bash', ['-c', `
+    const verifyDesktop = () => exec('/bin/bash', ['-c', `
 source "$1"
 desktop_installed() { return 0; }
 verify_desktop_config https://gateway.example
-`, 'bash', script.pathname], { env: { ...process.env, HOME: home } }), error => {
+`, 'bash', script.pathname], { env: { ...process.env, HOME: home } });
+    const activePath = join(library, `${meta.appliedId}.json`);
+    for (const inferenceModels of [
+      undefined,
+      [...active.inferenceModels, { name: 'ccgc-anthropic/claude-sonnet-5.5' }],
+      [...active.inferenceModels].reverse(),
+      active.inferenceModels.map(({ name }: { name: string }) => ({ name })),
+    ]) {
+      await writeFile(activePath, JSON.stringify({ ...active, inferenceModels }));
+      await assert.rejects(verifyDesktop(), /Desktop model list does not match the approved GitHub Copilot models/);
+    }
+    active.inferenceCredentialHelper = '/old/node';
+    await writeFile(activePath, JSON.stringify(active));
+    await assert.rejects(verifyDesktop(), error => {
       assert.match(String((error as { stderr?: string }).stderr), /Desktop gateway or credential helper is outdated/);
       return true;
     });
@@ -630,6 +665,177 @@ test('configure keeps later personal settings but resets configuration from anot
     await runStandalone(home, 'success', { CCGC_TEST_COMMAND: 'doctor' }, configureHarness);
     assert.deepEqual(await readdir(join(home, 'temp')), []);
   } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+const signedIn = '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}';
+// Only the sign-in check hides the credential helper; every other call reports the version.
+const hybridStubs = `${standaloneStubs}
+claude() {
+  printf '%s\\n' "$*" >> "$HOME/claude-calls"
+  if [ "$#" -eq 5 ] && [ "$1 $2 $3 $4 $5" = '--settings {"apiKeyHelper":""} auth status --json' ]; then
+    printf '%s\\n' "$CCGC_TEST_AUTH"
+    return 0
+  fi
+  printf '2.1.319 (Claude Code)\\n'
+}
+`;
+const hybridEnrollHarness = `${hybridStubs}
+main enroll --anthropic-routing <<< "\${CCGC_TEST_CHOICE-1}"
+cleanup_temp
+`;
+const hybridHarness = `${hybridEnrollHarness}
+models
+cleanup_temp
+configure < /dev/null
+cleanup_temp
+doctor
+`;
+const gatewayReenrollHarness = `${hybridStubs}
+main enroll < /dev/null
+cleanup_temp
+doctor
+`;
+const hybridDoctorHarness = `${hybridStubs}
+doctor
+cleanup_temp
+`;
+const hybridConfigureHarness = `${hybridStubs}
+configure < /dev/null
+cleanup_temp
+doctor
+cleanup_temp
+`;
+
+test('Anthropic routing enrollment keeps Copilot for normal requests and uses the employee Claude sign-in for Anthropic routes', {
+  skip: process.platform !== 'darwin',
+}, async () => {
+  const home = await standaloneFixture('hybrid');
+  const settingsPath = join(home, '.claude/settings.json');
+  const profilePath = join(home, '.local/share/ccgc/enterprise/profile.json');
+  const backups = async () => (await readdir(join(home, '.claude'))).filter(name => name.includes('.ccgc-backup.'));
+  try {
+    const result = await runStandalone(home, 'hybrid', { CCGC_TEST_AUTH: signedIn }, hybridHarness);
+    const profile = JSON.parse(await readFile(profilePath, 'utf8'));
+    const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
+    const desktop = JSON.parse(await readFile(join(home, '.local/share/ccgc/enterprise/desktop-gateway.json'), 'utf8'));
+    assert.equal(profile.anthropicRouting, true);
+    assert.deepEqual(profile.models, ['claude-sonnet-5.5', 'claude-haiku-4.5']);
+    assert.deepEqual(profile.anthropicModels, ['ccgc-anthropic/claude-sonnet-5.5', 'ccgc-anthropic/claude-haiku-4.5']);
+    assert.equal(settings.apiKeyHelper, undefined);
+    assert.equal(settings.env.ANTHROPIC_CUSTOM_HEADERS, `x-litellm-api-key: Bearer ${standaloneKey}`);
+    assert.equal(settings.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, '1');
+    assert.equal(settings.env.CLAUDE_CODE_API_KEY_HELPER_TTL_MS, undefined);
+    assert.equal(settings.env.ANTHROPIC_BASE_URL, 'https://gateway.example');
+    assert.equal(settings.model, 'claude-sonnet-5.5');
+    assert.equal(settings.permissions.deny?.includes('WebSearch') ?? false, false);
+    assert.ok(settings.permissions.allow.includes('mcp__github__github-web_search'));
+    assert.equal((await stat(settingsPath)).mode & 0o777, 0o600);
+    assert.equal(desktop.inferenceCredentialHelper, '/bin/bash', 'Claude Desktop keeps the Copilot credential helper');
+    assert.deepEqual(desktop.inferenceModels, [
+      { name: 'claude-sonnet-5.5', labelOverride: 'claude-sonnet-5.5' },
+      { name: 'claude-haiku-4.5', labelOverride: 'claude-haiku-4.5' },
+    ], 'Claude Desktop has no Claude sign-in, so it lists only the Copilot models');
+    assert.match(result.stdout, /Anthropic routing is on: web search and these models use your own Claude subscription: ccgc-anthropic\/claude-sonnet-5\.5, ccgc-anthropic\/claude-haiku-4\.5\n/);
+    assert.match(result.stdout, /claude --model ccgc-anthropic\/claude-sonnet-5\.5/);
+    assert.match(result.stdout, /Anthropic models \(your own Claude subscription\): ccgc-anthropic\/claude-sonnet-5\.5, ccgc-anthropic\/claude-haiku-4\.5\n/);
+    assert.match(result.stdout, /CCGC doctor passed/);
+    assert.match(result.stdout, /Anthropic routing: on \(Claude subscription sign-in verified/);
+    const calls = await readFile(join(home, 'claude-calls'), 'utf8');
+    assert.equal(calls.split('\n').filter(line => line.includes('auth status')).length, 3, 'enroll, configure and doctor check the sign-in');
+    assert.doesNotMatch(calls, /auth login/);
+    for (const output of [result.stdout, result.stderr, calls, JSON.stringify(profile), JSON.stringify(desktop)]) {
+      assert.equal(output.includes(standaloneKey), false);
+    }
+    const otherKey = `sk-${'o'.repeat(32)}`;
+    await writeFile(settingsPath, JSON.stringify({
+      ...settings, env: { ...settings.env, ANTHROPIC_CUSTOM_HEADERS: `x-litellm-api-key: Bearer ${otherKey}` },
+    }));
+    await assert.rejects(runStandalone(home, 'hybrid', { CCGC_TEST_AUTH: signedIn }, hybridDoctorHarness),
+      /Claude settings do not send the personal key from Keychain; run configure/);
+    await writeFile(settingsPath, JSON.stringify(settings));
+    await assert.rejects(runStandalone(home, 'hybrid', { CCGC_TEST_AUTH: '{"loggedIn":false,"authMethod":"none"}' }, hybridDoctorHarness),
+      /needs Claude Code signed in to your own Claude subscription/);
+    await runStandalone(home, 'hybrid', { CCGC_TEST_AUTH: signedIn }, hybridDoctorHarness);
+
+    // Earlier releases let Desktop discover every key model, including ccgc-anthropic/* routes it cannot use.
+    const library = join(home, 'Library/Application Support/Claude-3p/configLibrary');
+    const activePath = join(library, `${JSON.parse(await readFile(join(library, '_meta.json'), 'utf8')).appliedId}.json`);
+    const previousRelease = JSON.parse(await readFile(activePath, 'utf8'));
+    delete previousRelease.inferenceModels;
+    await writeFile(activePath, JSON.stringify(previousRelease), { mode: 0o600 });
+    await assert.rejects(runStandalone(home, 'hybrid', { CCGC_TEST_AUTH: signedIn }, hybridDoctorHarness),
+      /Desktop model list does not match the approved GitHub Copilot models; run configure/);
+    const reconfigured = await runStandalone(home, 'hybrid', { CCGC_TEST_AUTH: signedIn }, hybridConfigureHarness);
+    assert.doesNotMatch(reconfigured.stderr, /Enter 1 or 2/);
+    assert.match(reconfigured.stdout, /CCGC doctor passed/);
+    assert.deepEqual(JSON.parse(await readFile(activePath, 'utf8')).inferenceModels, [
+      { name: 'claude-sonnet-5.5', labelOverride: 'claude-sonnet-5.5' },
+      { name: 'claude-haiku-4.5', labelOverride: 'claude-haiku-4.5' },
+    ]);
+    const switched = await runStandalone(home, 'hybrid', { CCGC_TEST_AUTH: signedIn }, gatewayReenrollHarness);
+    assert.doesNotMatch(switched.stderr, /Enter 1 or 2/);
+    assert.doesNotMatch(switched.stdout, /Anthropic routing/);
+    const gatewayProfile = JSON.parse(await readFile(profilePath, 'utf8'));
+    const gatewaySettings = JSON.parse(await readFile(settingsPath, 'utf8'));
+    assert.equal(gatewayProfile.anthropicRouting, undefined);
+    assert.equal(gatewayProfile.anthropicModels, undefined);
+    assert.equal(gatewaySettings.env.ANTHROPIC_CUSTOM_HEADERS, undefined);
+    assert.equal(gatewaySettings.env.CLAUDE_CODE_API_KEY_HELPER_TTL_MS, '60000');
+    assert.equal(typeof gatewaySettings.apiKeyHelper, 'string');
+    assert.ok(gatewaySettings.permissions.deny.includes('WebSearch'));
+    const backupContents = await Promise.all((await backups()).map(name => readFile(join(home, '.claude', name), 'utf8')));
+    assert.ok(backupContents.some(content => content.includes('CLAUDE_CODE_SUBPROCESS_ENV_SCRUB')), 'hybrid settings were backed up');
+    for (const content of backupContents) assert.equal(content.includes(standaloneKey), false);
+    // Once the profile is back in gateway mode, the same header is foreign and needs the reset prompt.
+    await writeFile(settingsPath, JSON.stringify({
+      ...gatewaySettings, env: { ...gatewaySettings.env, ANTHROPIC_CUSTOM_HEADERS: `x-litellm-api-key: Bearer ${standaloneKey}` },
+    }));
+    await assert.rejects(runStandalone(home, 'hybrid', { CCGC_TEST_CHOICE: '2' }, configureHarness), /setup cancelled/);
+    assert.deepEqual(await readdir(join(home, 'temp')), []);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('Anthropic routing enrollment requires the employee Claude sign-in and safe Anthropic routes before changing anything', {
+  skip: process.platform !== 'darwin',
+}, async () => {
+  const notSignedIn = /needs Claude Code signed in to your own Claude subscription; run 'claude auth login'/;
+  const cases = [
+    { mode: 'hybrid', auth: '{"loggedIn":false,"authMethod":"none"}', error: notSignedIn, network: false },
+    { mode: 'hybrid', auth: '{"loggedIn":true,"authMethod":"oauth_token"}', error: notSignedIn, network: false },
+    { mode: 'hybrid', auth: '{"loggedIn":true,"authMethod":"api_key"}', error: notSignedIn, network: false },
+    { mode: 'hybrid', auth: 'Unknown command', error: /could not check the Claude Code sign-in/, network: false },
+    {
+      mode: 'hybrid', auth: signedIn, env: { ANTHROPIC_CUSTOM_HEADERS: 'x-team: blue' },
+      error: /shell environment setting ANTHROPIC_CUSTOM_HEADERS conflicts/, network: false,
+    },
+    { mode: 'hybrid-no-routes', auth: signedIn, error: /no Anthropic routes; ask IT to enroll you with anthropic_routing/, network: true },
+    { mode: 'hybrid-unsafe-route', auth: signedIn, error: /does not go straight to Anthropic with your own sign-in/, network: true },
+    { mode: 'hybrid-extra-model', auth: signedIn, error: /can also use models this setup cannot check/, network: true },
+  ];
+  for (const item of cases) {
+    const home = await standaloneFixture(item.mode);
+    try {
+      await assert.rejects(
+        runStandalone(home, item.mode, { CCGC_TEST_AUTH: item.auth, ...item.env }, hybridEnrollHarness),
+        error => {
+          const stderr = String((error as { stderr?: string }).stderr);
+          assert.match(stderr, item.error, `${item.mode} ${item.auth}`);
+          if (!item.network) assert.doesNotMatch(stderr, /Enter 1 or 2/);
+          return true;
+        },
+      );
+      if (item.network) {
+        const events = await readFile(join(home, 'events'), 'utf8');
+        assert.equal(events.includes('/user_connection/start'), item.mode !== 'hybrid-no-routes');
+      } else {
+        await assert.rejects(readFile(join(home, 'events')), { code: 'ENOENT' });
+      }
+      assert.equal(await readFile(join(home, '.claude/settings.json'), 'utf8'), '{"unrelatedSetting":true,"permissions":{"defaultMode":"manual"}}');
+      assert.equal(await readFile(join(home, '.local/share/ccgc/enterprise/profile.json'), 'utf8'), '{"previousProfile":true}');
+      assert.deepEqual(await readdir(join(home, 'keychain')), ['previous-key']);
+      assert.deepEqual(await readdir(join(home, 'temp')), []);
+    } finally { await rm(home, { recursive: true, force: true }); }
+  }
 });
 
 test('standalone enrollment rejects health, identity, routing and authorization failures without replacing local credentials', {

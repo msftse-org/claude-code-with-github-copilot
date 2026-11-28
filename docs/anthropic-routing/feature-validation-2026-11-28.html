@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude features through the GitHub Copilot gateway: live validation, 28 Nov 2026</title>
+<style>
+  :root {
+    --bg: #fbfaf7; --panel: #ffffff; --ink: #1d1f23; --muted: #5d636e; --line: #e3e0d8;
+    --ok: #146c43; --ok-bg: #e3f4ea; --part: #8a5a00; --part-bg: #fbf0d9;
+    --no: #a3261f; --no-bg: #fbe7e5; --na: #4a5260; --na-bg: #eceef2; --accent: #2b4fd8;
+    --code-bg: #f2f0ea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14161a; --panel: #1b1e23; --ink: #e9e7e2; --muted: #a2a8b3; --line: #2c3038;
+      --ok: #6fd29a; --ok-bg: #173325; --part: #f0c46a; --part-bg: #352a12;
+      --no: #ff8f86; --no-bg: #3a1c1a; --na: #b9c0cc; --na-bg: #262a31; --accent: #8fa8ff;
+      --code-bg: #23262c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 48px 24px 80px; }
+  h1 { font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.3rem; margin: 48px 0 12px; }
+  h3 { font-size: 1.05rem; margin: 24px 0 6px; }
+  p, li { max-width: 78ch; }
+  .meta { color: var(--muted); margin: 0 0 28px; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.86em; }
+  code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { background: var(--code-bg); padding: 14px 16px; border-radius: 8px; overflow-x: auto; line-height: 1.45; }
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 24px 0 8px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+  .card .big { font-size: 1.9rem; font-weight: 700; line-height: 1.1; }
+  .card p { margin: 6px 0 0; color: var(--muted); font-size: 0.95rem; }
+  .pill { display: inline-block; font-size: 0.78rem; font-weight: 650; padding: 2px 9px; border-radius: 999px; white-space: nowrap; margin: 0 0 6px; }
+  .ok { color: var(--ok); background: var(--ok-bg); }
+  .part { color: var(--part); background: var(--part-bg); }
+  .no { color: var(--no); background: var(--no-bg); }
+  .na { color: var(--na); background: var(--na-bg); }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; vertical-align: top; padding: 14px 16px; border-top: 1px solid var(--line); }
+  thead th { border-top: 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: var(--panel); }
+  td.feat { font-weight: 650; width: 15%; }
+  td.feat small { display: block; font-weight: 400; color: var(--muted); }
+  td { font-size: 0.93rem; }
+  td q { quotes: "\201C" "\201D"; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.84em; overflow-wrap: anywhere; }
+  .note { border-left: 3px solid var(--accent); padding: 4px 0 4px 16px; margin: 18px 0; }
+  details { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin: 12px 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  @media (max-width: 860px) {
+    table, thead, tbody, tr, th, td { display: block; }
+    thead { display: none; }
+    tr { border-top: 1px solid var(--line); padding: 6px 0; }
+    td { border-top: 0; padding: 8px 16px; }
+    td.feat { width: auto; font-size: 1.05rem; padding-top: 14px; }
+    td[data-h]::before { content: attr(data-h); display: block; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 2px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Do the 11 "unsupported" Claude features work with our GitHub Copilot gateway?</h1>
+  <p class="meta">Live validation of <code>docs/claude-feature-compatibility.html</code> · 28 Nov 2026, 23:37–23:54 IST (21:37–21:54 UTC) · Claude Code 2.1.332 · LiteLLM 1.111.0 at <code>https://localhost:4443</code> · macOS</p>
+
+  <p>Every feature was tested in both ways an employee can run the solution. No test changed your setup, and every test stopped at any billing, publishing, recording or app-control step.</p>
+  <ul>
+    <li><strong>Copilot-only</strong> (the standard rollout): Claude Code signs in to LiteLLM with our API-key helper (<code>authMethod: api_key_helper</code>). All model calls go to GitHub Copilot.</li>
+    <li><strong>Hybrid</strong> (optional Anthropic routing, PR #8): the same gateway, but the user is also signed in to claude.ai (Pro here). The default model still runs on Copilot (<code>claude-sonnet-5.5</code> → <code>github_copilot</code>).</li>
+  </ul>
+
+  <div class="summary">
+    <div class="card"><span class="pill no">Copilot-only</span><div class="big">0 of 11</div><p>Every feature is blocked, mostly with <q>needs a Claude subscription. This session uses apiKeyHelper instead.</q> Only the local <code>/code-review</code> fallback works. The page's "unsupported" label is correct for this mode.</p></div>
+    <div class="card"><span class="pill ok">Hybrid</span><div class="big">8 of 11</div><p>Available. Four were fully exercised: connectors, voice toggle, artifacts browsing and listing scheduled tasks. Four were confirmed up to a safety stop: Chrome, cloud sessions, PR Steward and computer use.</p></div>
+    <div class="card"><span class="pill no">Blocked by the gateway</span><div class="big">2</div><p>Remote Control and Ultrareview refuse to run while <code>ANTHROPIC_BASE_URL</code> points at LiteLLM, even with a claude.ai sign-in.</p></div>
+    <div class="card"><span class="pill na">Not testable here</span><div class="big">1</div><p>The managed Code Review GitHub app needs a claude.ai Team/Enterprise plan, an app install and a test repository. Local <code>/code-review</code> works in both modes.</p></div>
+  </div>
+
+  <p class="note"><strong>Governance caveat for hybrid mode:</strong> cloud sessions, scheduled routines and Ultrareview run on Anthropic's cloud under the user's claude.ai plan. They bypass LiteLLM and GitHub Copilot, so gateway logging and Copilot budgets don't apply. The other hybrid features run locally, and their model calls still go through LiteLLM to Copilot.</p>
+
+  <h2>Results by feature</h2>
+  <table>
+    <thead><tr><th>Feature</th><th>Copilot-only</th><th>Hybrid (claude.ai sign-in + gateway)</th><th>Compared with the page</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="feat">1. Claude in Chrome</td>
+        <td data-h="Copilot-only"><span class="pill no">Blocked</span><br><code>/chrome</code> → <q>/chrome needs a Claude subscription. This session uses apiKeyHelper instead.</q></td>
+        <td data-h="Hybrid"><span class="pill part">Available, needs extension</span><br><code>/chrome</code> → <q>Status: ◯ not enabled in this session · Extension: ⚠ not detected · ❯ Install Chrome extension</q>. The extension wasn't installed (no installs allowed).</td>
+        <td data-h="Compared with the page">Confirms the page: API-key users can't use Chrome. In hybrid mode it's unlocked.</td>
+      </tr>
+      <tr>
+        <td class="feat">2. Remote Control and mobile</td>
+        <td data-h="Copilot-only"><span class="pill no">Blocked</span><br><code>claude remote-control -c</code> → <q>Error: You must be logged in to use Remote Control.</q></td>
+        <td data-h="Hybrid"><span class="pill no">Blocked by the gateway</span><br><q>Error: Remote Control is only available when using Claude via api.anthropic.com. ANTHROPIC_BASE_URL is set and does not point at api.anthropic.com…</q></td>
+        <td data-h="Compared with the page">Confirms the page in both modes. <code>/mobile</code> only shows the app's download QR code.</td>
+      </tr>
+      <tr>
+        <td class="feat">3. Cloud sessions</td>
+        <td data-h="Copilot-only"><span class="pill no">Blocked</span><br><code>claude --teleport …</code> → <q>Cloud sessions need a claude.ai sign-in. Run `claude auth login`…</q>; <code>/teleport</code> and <code>/remote-env</code> → <q>needs a Claude subscription…</q></td>
+        <td data-h="Hybrid"><span class="pill part">Reachable, not created</span><br><code>/teleport</code> → <q>No cloud sessions yet · Start one with claude --cloud</q>. A fake ID returned <q>Session not found: session_01AAAA…</q>. <code>/remote-env</code> lists 3 environments.</td>
+        <td data-h="Compared with the page">Unlocked in hybrid mode, but runs on Anthropic (bypasses the gateway).</td>
+      </tr>
+      <tr>
+        <td class="feat">4. Cloud scheduled tasks <small>/schedule</small></td>
+        <td data-h="Copilot-only"><span class="pill no">Blocked</span><br><q>/schedule needs a Claude subscription. This session uses apiKeyHelper instead.</q> The <code>RemoteTrigger</code> tool isn't loaded.</td>
+        <td data-h="Hybrid"><span class="pill ok">Works (read)</span><br><code>RemoteTrigger {"action":"list"}</code> → <q>HTTP 200 {"data":[],"has_more":false}</q>. Nothing was created.</td>
+        <td data-h="Compared with the page">Unlocked in hybrid mode. Routines run on Anthropic.</td>
+      </tr>
+      <tr>
+        <td class="feat">5. Code Review</td>
+        <td data-h="Copilot-only"><span class="pill ok">Local /code-review works</span><br><q>5 findings (3 🔴 Important, 1 🟣 Pre-existing, 1 🟡 Nit)</q>, covering all 3 planted bugs: the off-by-one in <code>average()</code>, the empty-list <code>ZeroDivisionError</code> and the unclosed file handle.</td>
+        <td data-h="Hybrid"><span class="pill ok">Local /code-review works</span><br>The same 5 findings, including all 3 planted bugs.</td>
+        <td data-h="Compared with the page"><span class="pill na">Managed app not testable</span> The automatic PR-review app needs a Team/Enterprise plan and a repository. During the scheduled-task and review runs (21:51–21:52 UTC), LiteLLM logged 15 successful and 3 failed <code>claude-sonnet-5.5</code> → <code>github_copilot</code> calls (see Other findings, item 2).</td>
+      </tr>
+      <tr>
+        <td class="feat">6. Ultrareview</td>
+        <td data-h="Copilot-only"><span class="pill no">Blocked</span><br><code>/ultrareview</code> → <q>needs a Claude subscription…</q> The CLI replies <q>Ultrareview could not launch: Ultrareview is currently unavailable.</q></td>
+        <td data-h="Hybrid"><span class="pill no">Blocked by the gateway</span><br><q>Unknown command: /ultrareview</q>; the CLI gives the same <q>currently unavailable</q> message. With <code>ANTHROPIC_BASE_URL=https://api.anthropic.com</code> set for one process only, it got past that check and stopped only at the missing git repository.</td>
+        <td data-h="Compared with the page">Confirms the page in both modes.</td>
+      </tr>
+      <tr>
+        <td class="feat">7. PR Steward <small>/steward, /ship</small></td>
+        <td data-h="Copilot-only"><span class="pill no">Blocked</span><br><q>Unknown command: /steward</q> and <q>Unknown command: /ship</q>, even on 2.1.332 inside a git repository.</td>
+        <td data-h="Hybrid"><span class="pill part">Present, needs a GitHub PR</span><br><q>/steward didn't start. gh couldn't tell me about a pull request here … looking after one needs GitHub and gh for now.</q></td>
+        <td data-h="Compared with the page"><strong>Contradicts</strong> the page's runner-up option, "Local /steward after updating Claude Code to 2.1.331 or newer", for Copilot-only users. It's true only in hybrid mode.</td>
+      </tr>
+      <tr>
+        <td class="feat">8. Computer use</td>
+        <td data-h="Copilot-only"><span class="pill no">Not available</span><br><code>/mcp</code> lists only <code>github</code>. There's no computer-use server or skill.</td>
+        <td data-h="Hybrid"><span class="pill part">Available, off</span><br><code>/mcp</code> → <q>◯ computer-use</q>; details: <q>Status: ◯ disabled · Config location: Dynamically configured · ❯ Enable</q>. Not enabled (no app control allowed).</td>
+        <td data-h="Compared with the page">Unlocked in hybrid mode.</td>
+      </tr>
+      <tr>
+        <td class="feat">9. Artifacts</td>
+        <td data-h="Copilot-only"><span class="pill no">Blocked</span><br><q>/artifacts needs a Claude subscription. This session uses apiKeyHelper instead.</q> No artifact tools.</td>
+        <td data-h="Hybrid"><span class="pill ok">Browsing works</span><br><code>/artifacts</code> lists the account's existing private artifacts. The model has <code>Artifact</code>, <code>ArtifactComments</code>, <code>ArtifactData</code> and <code>mcp__easel__chart</code>. Publishing wasn't run.</td>
+        <td data-h="Compared with the page">Unlocked in hybrid mode.</td>
+      </tr>
+      <tr>
+        <td class="feat">10. Voice dictation <small>/voice</small></td>
+        <td data-h="Copilot-only"><span class="pill no">Blocked</span><br><q>/voice needs a Claude subscription. This session uses apiKeyHelper instead.</q></td>
+        <td data-h="Hybrid"><span class="pill ok">Toggle works</span><br><q>Turned on voice mode (hold). Hold space to record. Dictation language: en</q>, then <q>Turned off voice mode</q>. Nothing was recorded, and settings were restored byte for byte.</td>
+        <td data-h="Compared with the page">Unlocked in hybrid mode.</td>
+      </tr>
+      <tr>
+        <td class="feat">11. claude.ai connectors</td>
+        <td data-h="Copilot-only"><span class="pill no">Not available</span><br>The session loads only the gateway's <code>github</code> MCP and no claude.ai connectors.</td>
+        <td data-h="Hybrid"><span class="pill ok">Works end to end</span><br>Claude Docs (9 tools) and Atlassian (29 tools) connected. The Copilot-served model called <code>mcp__claude_ai_Claude_Docs__guide</code> and got content back: <q>CONNECTOR_OK Docs are living documents…</q></td>
+        <td data-h="Compared with the page">Unlocked in hybrid mode; model calls still go through LiteLLM.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Other findings</h2>
+  <h3>1. Claude Code updated itself during the test</h3>
+  <p>The native installer moved <code>~/.local/bin/claude</code> from 2.1.319 to 2.1.332 at 23:38 local time, because <code>autoUpdatesProtectedForNative</code> is <code>true</code>. You chose to keep 2.1.332, and every result above comes from it. From then on, test processes ran with <code>DISABLE_AUTOUPDATER=1</code>. If the enterprise needs pinned versions, set that variable in managed settings.</p>
+  <h3>2. The gateway rejects one request each time a deferred tool loads (it recovers)</h3>
+  <p>LiteLLM recorded three 400 errors from Copilot (21:51:18, 21:51:59 and 21:52:00 UTC) during the scheduled-task and review runs:</p>
+  <pre>litellm.BadRequestError: Github_copilotException - {"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.1: `tool_addition` blocks require anthropic-beta: inline-tools-2026-09-15"},…}
+LiteLLM: model group 'claude-sonnet-5.5' failed with the error above. No fallback was attempted.</pre>
+  <p>Claude Code 2.1.332 sends <code>tool_addition</code> blocks after <code>ToolSearch</code> loads a deferred tool, and the Copilot upstream rejects them unless the request carries that beta header. Claude Code recovered, and every run finished with <code>is_error: false</code>. Suggested follow-up: forward the <code>inline-tools-2026-09-15</code> beta header on the <code>github_copilot</code> route in LiteLLM, then check that the errors stop.</p>
+  <h3>3. Suggested changes to the page</h3>
+  <ul>
+    <li>State that the "unsupported" list describes Copilot-only mode. With optional Anthropic routing, 8 of the 11 become available.</li>
+    <li>Fix the PR Steward runner-up option: local <code>/steward</code> on 2.1.331+ needs a claude.ai sign-in. API-key users get "Unknown command".</li>
+    <li>Note that Remote Control and Ultrareview stay blocked even in hybrid mode, because they require <code>api.anthropic.com</code>.</li>
+  </ul>
+
+  <h2>What wasn't tested, and why</h2>
+  <ul>
+    <li>Installing the Chrome extension, enabling computer use or controlling apps (no installs, no app control).</li>
+    <li>Starting Remote Control, creating a cloud session or routine, or launching an Ultrareview (no remote login or cloud usage; these run on Anthropic).</li>
+    <li>Recording voice, or publishing an artifact.</li>
+    <li>The managed Code Review app, and the full <code>/steward</code> and <code>/ship</code> flow (needs a GitHub PR and a test repository).</li>
+    <li>Claude Desktop (this run covered Claude Code), and the page's recommended alternatives such as Playwright MCP or Copilot code review.</li>
+  </ul>
+
+  <h2>Method</h2>
+  <p><strong>Hybrid</strong> used your live <code>~/.claude</code> settings. The <code>/voice</code> toggle rewrote <code>settings.json</code>, so it was restored byte for byte. <strong>Copilot-only</strong> used a throwaway <code>CLAUDE_CONFIG_DIR</code> matching what the setup script writes: <code>apiKeyHelper</code> → <code>ccgc-enterprise-macos.sh token</code>, the gateway URL, the gateway GitHub MCP, and the WebSearch deny rule. Interactive slash commands ran in a pseudo-terminal with a small screen emulator, and the quotes above are copied from the rendered screen. LiteLLM spend logs (<code>/spend/logs/v2</code>) confirmed which provider served each call.</p>
+  <details>
+    <summary>Commands used</summary>
+<pre># baseline: both modes replied (pong-hybrid / pong-copilot-only) through the gateway with claude-sonnet-5.5
+claude -p … --output-format stream-json --verbose   # init event: tools, slash commands, MCP servers, apiKeySource
+
+# interactive slash commands (pty driver): /chrome /mcp /voice /teleport /remote-env /artifacts
+#   /schedule /ultrareview /steward /ship /mobile /remote-control (Copilot-only only)
+
+# safe gate probes
+claude remote-control -c                               # both modes refuse to start; nothing was started
+claude --teleport session_01AAAAAAAAAAAAAAAAAAAAAA -p noop
+claude ultrareview --json --trust-workspace            # run in a folder that isn't a git repository
+claude --settings '{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}' ultrareview --json --trust-workspace
+
+# functional runs (claude -p … --output-format stream-json --verbose)
+/code-review on a temporary git repository with 3 planted bugs        # both modes → 5 findings
+RemoteTrigger {"action":"list"}                                        # hybrid → "HTTP status: 200. There are 0 routines."
+mcp__claude_ai_Claude_Docs__guide {"items":["topic.index"]}            # hybrid → "CONNECTOR_OK Docs are living documents…"</pre>
+  </details>
+</main>
+</body>
+</html>

@@ -1,0 +1,319 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Claude Code on GitHub Copilot",
+    "locale": "en",
+    "output": "ccgc-solution-diagram.html",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "copilot-path",
+        "label": "Default Copilot path",
+        "focus": [
+          "claude",
+          "litellm",
+          "nat",
+          "copilot"
+        ],
+        "note": "Every normal Claude request uses the employee's own GitHub Copilot seat."
+      },
+      {
+        "id": "anthropic-routing",
+        "label": "Optional Anthropic routing",
+        "focus": [
+          "claude",
+          "litellm",
+          "nat",
+          "anthropic"
+        ],
+        "note": "Web search and ccgc-anthropic/* models go to Anthropic with the employee's own claude.ai sign-in."
+      },
+      {
+        "id": "enrollment",
+        "label": "Enroll and revoke",
+        "focus": [
+          "actions",
+          "litellm",
+          "claude",
+          "keychain"
+        ],
+        "note": "IT issues a personal 90-day key from a protected GitHub Actions workflow."
+      },
+      {
+        "id": "private-state",
+        "label": "Private state and secrets",
+        "focus": [
+          "litellm",
+          "postgres",
+          "keyvault"
+        ],
+        "note": "Users, keys and encrypted GitHub tokens stay in private PostgreSQL; secrets in a private Key Vault."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "claude",
+      "type": "frontend",
+      "label": "Claude Code / Desktop",
+      "sublabel": "unmodified client",
+      "brand": "claude",
+      "pos": [
+        40,
+        300
+      ],
+      "size": [
+        170,
+        64
+      ]
+    },
+    {
+      "id": "keychain",
+      "type": "security",
+      "label": "macOS Keychain",
+      "sublabel": "personal 90-day key",
+      "pos": [
+        40,
+        500
+      ],
+      "size": [
+        170,
+        64
+      ]
+    },
+    {
+      "id": "litellm",
+      "type": "backend",
+      "label": "LiteLLM gateway",
+      "sublabel": "Container Apps · 1.111.0",
+      "tag": "routing hook",
+      "pos": [
+        320,
+        300
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "postgres",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "private · zone-redundant",
+      "brand": "postgresql",
+      "pos": [
+        320,
+        500
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "keyvault",
+      "type": "security",
+      "label": "Key Vault",
+      "sublabel": "private endpoint",
+      "pos": [
+        530,
+        500
+      ],
+      "size": [
+        140,
+        64
+      ]
+    },
+    {
+      "id": "nat",
+      "type": "cloud",
+      "label": "NAT gateway",
+      "sublabel": "static egress IP",
+      "pos": [
+        600,
+        300
+      ],
+      "size": [
+        150,
+        64
+      ]
+    },
+    {
+      "id": "actions",
+      "type": "backend",
+      "label": "GitHub Actions",
+      "sublabel": "CCGC employee access",
+      "brand": "github-actions",
+      "pos": [
+        860,
+        110
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "copilot",
+      "type": "external",
+      "label": "GitHub Copilot API",
+      "sublabel": "Claude models + MCP",
+      "pos": [
+        860,
+        300
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "anthropic",
+      "type": "external",
+      "label": "Anthropic API",
+      "sublabel": "employee's claude.ai plan",
+      "brand": "anthropic",
+      "pos": [
+        860,
+        500
+      ],
+      "size": [
+        180,
+        64
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Employee Mac",
+      "wraps": [
+        "claude",
+        "keychain"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "Azure · private VNet",
+      "wraps": [
+        "litellm",
+        "postgres",
+        "keyvault",
+        "nat"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "GitHub",
+      "wraps": [
+        "actions",
+        "copilot"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "client-to-gateway",
+      "from": "claude",
+      "to": "litellm",
+      "label": "HTTPS · personal key",
+      "variant": "emphasis"
+    },
+    {
+      "id": "gateway-egress",
+      "from": "litellm",
+      "to": "nat",
+      "variant": "emphasis"
+    },
+    {
+      "id": "egress-to-copilot",
+      "from": "nat",
+      "to": "copilot",
+      "label": "own Copilot token",
+      "variant": "emphasis"
+    },
+    {
+      "id": "egress-to-anthropic",
+      "from": "nat",
+      "to": "anthropic",
+      "label": "web search · ccgc-anthropic/*",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "left"
+    },
+    {
+      "id": "client-key",
+      "from": "claude",
+      "to": "keychain",
+      "label": "apiKeyHelper",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [
+        125,
+        378
+      ]
+    },
+    {
+      "id": "gateway-state",
+      "from": "litellm",
+      "to": "postgres",
+      "label": "keys, tokens",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [
+        352,
+        466
+      ]
+    },
+    {
+      "id": "gateway-secrets",
+      "from": "litellm",
+      "to": "keyvault",
+      "label": "secrets",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "enroll-revoke",
+      "from": "actions",
+      "to": "litellm",
+      "label": "enroll / revoke",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "top"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Default: GitHub Copilot",
+      "items": [
+        "Personal 90-day key per employee",
+        "Uses the employee's own Copilot seat",
+        "Spend and limits tracked per user"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Optional: Anthropic routing",
+      "items": [
+        "Off until IT grants it per employee",
+        "Web search uses own claude.ai plan",
+        "No shared Anthropic account"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Security",
+      "items": [
+        "PostgreSQL, Key Vault: private only",
+        "One static NAT IP for all egress",
+        "Keys issued/revoked via Actions"
+      ]
+    }
+  ]
+}
