@@ -362,7 +362,7 @@ const standaloneHarness = `${standaloneStubs}
 main <<< "\${CCGC_TEST_CHOICE-1}"
 cleanup_temp
 token > "$HOME/helper-token"
-if [ "$CCGC_TEST_MODE" = success ]; then
+if [ "$CCGC_TEST_MODE" = success ] || [ "$CCGC_TEST_MODE" = copilot-models ]; then
   models
   cleanup_temp
   configure < /dev/null
@@ -393,13 +393,31 @@ async function standaloneFixture(mode: string): Promise<string> {
   const connection = { connections: [{
     credential_name: standaloneCredential, provider: 'github_copilot', connected: true, github_login: 'Example-User',
   }] };
-  const routes = { data: [{
+  const routes: { data: Array<{
+    model_name: string; litellm_params: Record<string, string>; model_info?: Record<string, unknown>;
+  }> } = { data: [{
     model_name: 'claude-sonnet-5.5',
     litellm_params: { model: 'github_copilot/claude-sonnet-5.5', litellm_credential_name: standaloneCredential },
   }, {
     model_name: 'claude-haiku-4.5',
     litellm_params: { model: 'github_copilot/claude-haiku-4.5', litellm_credential_name: standaloneCredential },
   }] };
+  const models = { data: [{ id: 'claude-sonnet-5.5' }, { id: 'claude-haiku-4.5' }] };
+  if (mode.startsWith('copilot-')) {
+    // Listed first to prove Claude stays the default; gpt-4o is a shared non-Copilot model.
+    models.data = [{ id: 'gemini-4-neon' }, ...models.data, { id: 'grok-4.7' }, { id: 'gpt-4o' }];
+    routes.data.push({
+      model_name: 'gemini-4-neon',
+      litellm_params: { model: 'github_copilot/gemini-4-neon', litellm_credential_name: standaloneCredential },
+      model_info: { max_input_tokens: 983040 },
+    }, {
+      model_name: 'grok-4.7',
+      litellm_params: { model: 'github_copilot/grok-4.7', litellm_credential_name: standaloneCredential },
+      model_info: { mode: 'responses', max_input_tokens: 372000 },
+    }, { model_name: 'gpt-4o', litellm_params: { model: 'openai/gpt-4o' } });
+  }
+  if (mode === 'copilot-missing-limit') delete routes.data[2]!.model_info;
+  if (mode === 'copilot-mixed-route') routes.data.push({ model_name: 'grok-4.7', litellm_params: { model: 'xai/grok-4.7' } });
   if (mode === 'wrong-account') poll.github_login = 'another-user';
   if (mode === 'wrong-owner') key.info.user_id = '99999999-2222-4333-8444-555555555555';
   if (mode === 'wrong-connection') connection.connections[0]!.github_login = 'another-user';
@@ -435,7 +453,7 @@ async function standaloneFixture(mode: string): Promise<string> {
       user_id: standaloneUser, user_role: 'internal_user', user_alias: 'example-user',
       metadata: { github_login: 'example-user' },
     } },
-    models: { data: [{ id: 'claude-sonnet-5.5' }, { id: 'claude-haiku-4.5' }] },
+    models,
     probe: { model: 'claude-sonnet-5.5', content: [{ type: 'text', text: 'CCGC_CLIENT_READY' }] },
   };
   for (const [name, value] of Object.entries(fixtures)) {
@@ -632,6 +650,49 @@ test('configure keeps later personal settings but resets configuration from anot
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
+test('non-Claude Copilot models follow the Claude default with /model picker rows and their smallest window', {
+  skip: process.platform !== 'darwin',
+}, async () => {
+  const home = await standaloneFixture('copilot-models');
+  const settingsPath = join(home, '.claude/settings.json');
+  const marker = 'GitHub Copilot model through the enterprise gateway';
+  const rows = [{ model: 'gemini-4-neon', description: marker }, { model: 'grok-4.7', description: marker }];
+  try {
+    const result = await runStandalone(home, 'copilot-models');
+    const profile = JSON.parse(await readFile(join(home, '.local/share/ccgc/enterprise/profile.json'), 'utf8'));
+    const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
+    assert.deepEqual(profile.models, ['claude-sonnet-5.5', 'claude-haiku-4.5', 'gemini-4-neon', 'grok-4.7']);
+    assert.equal(profile.maxContextTokens, 372000);
+    assert.equal(settings.model, 'claude-sonnet-5.5');
+    assert.equal(settings.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS, '372000');
+    assert.deepEqual(settings.modelPicker, { options: rows });
+    assert.match(result.stdout, /Configured 4 approved model\(s\)/);
+    assert.match(result.stdout, /\/model picker: gemini-4-neon, grok-4\.7\n/);
+    assert.match(result.stdout, /CCGC doctor passed/);
+    assert.match(result.stdout, /Non-Claude Copilot models: gemini-4-neon, grok-4\.7 \(Claude Code CLI; context window 372000 tokens\)/);
+
+    const personal = { model: 'claude-opus-5.5', label: 'Opus (team)' };
+    await writeFile(settingsPath, JSON.stringify({ ...settings, modelPicker: { options: [rows[1], personal, rows[0]] } }));
+    await runStandalone(home, 'copilot-models', {}, configureHarness);
+    assert.deepEqual(JSON.parse(await readFile(settingsPath, 'utf8')).modelPicker, { options: [personal, ...rows] });
+    await runStandalone(home, 'copilot-models', { CCGC_TEST_COMMAND: 'doctor' }, configureHarness);
+
+    const drifted = JSON.parse(await readFile(settingsPath, 'utf8'));
+    delete drifted.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS;
+    await writeFile(settingsPath, JSON.stringify(drifted));
+    await assert.rejects(runStandalone(home, 'copilot-models', { CCGC_TEST_COMMAND: 'doctor' }, configureHarness),
+      /context window for the approved Copilot models is not configured; run configure/);
+    drifted.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = '372000';
+    drifted.modelPicker.options.pop();
+    await writeFile(settingsPath, JSON.stringify(drifted));
+    await assert.rejects(runStandalone(home, 'copilot-models', { CCGC_TEST_COMMAND: 'doctor' }, configureHarness),
+      /\/model picker does not list the approved Copilot models; run configure/);
+    await runStandalone(home, 'copilot-models', {}, configureHarness);
+    await runStandalone(home, 'copilot-models', { CCGC_TEST_COMMAND: 'doctor' }, configureHarness);
+    assert.deepEqual(await readdir(join(home, 'temp')), []);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test('standalone enrollment rejects health, identity, routing and authorization failures without replacing local credentials', {
   skip: process.platform !== 'darwin',
 }, async t => {
@@ -643,6 +704,8 @@ test('standalone enrollment rejects health, identity, routing and authorization 
     ['wrong-owner', /key and user information do not match/],
     ['wrong-connection', /connected to a different GitHub account/],
     ['duplicate-route', /conflicting provider/],
+    ['copilot-missing-limit', /a Copilot model route has no valid context limit/],
+    ['copilot-mixed-route', /a Copilot model also has a route to another provider/],
     ['unsafe-url', /unexpected GitHub authorization URL/],
     ['expired', /GitHub authorization expired/],
     ['no-seat', /no GitHub Copilot entitlement/],

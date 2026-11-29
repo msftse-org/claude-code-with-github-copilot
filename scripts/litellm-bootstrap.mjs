@@ -7,7 +7,21 @@ export const DEFAULT_MODELS = Object.freeze([
   'claude-haiku-4.5',
 ]);
 
-const MODEL_PATTERN = /^claude-[a-z0-9.-]{1,64}$/;
+// Approved non-Claude Copilot models. `api` is the Copilot endpoint that serves the
+// model; the token limits are Copilot's own /models values (max_prompt_tokens and
+// max_output_tokens), which LiteLLM reports to clients through /model/info.
+export const COPILOT_MODELS = Object.freeze({
+  'gemini-4-neon': Object.freeze({ api: 'chat', maxInputTokens: 983_040, maxOutputTokens: 65_536 }),
+  'grok-4.7': Object.freeze({ api: 'responses', maxInputTokens: 372_000, maxOutputTokens: 128_000 }),
+  'gpt-6.2-astra': Object.freeze({ api: 'responses', maxInputTokens: 1_050_000, maxOutputTokens: 128_000 }),
+});
+
+// LiteLLM 1.111.0 drops litellm_credential_name when it bridges /v1/messages to the
+// Copilot Responses API, so per-user routing fails (BerriAI/litellm#45883). Enable this
+// only together with a LiteLLM image pin that contains the fix (BerriAI/litellm#54093).
+export const COPILOT_RESPONSES_ROUTING = false;
+
+const CLAUDE_MODEL_PATTERN = /^claude-[a-z0-9.-]{1,64}$/;
 
 function fail(message) {
   throw new Error(message);
@@ -27,12 +41,55 @@ export function litellmOrigin(value) {
   return url.origin;
 }
 
-export function validateModels(models) {
-  if (!Array.isArray(models) || !models.length || models.length > 100
-    || models.some(model => typeof model !== 'string' || !MODEL_PATTERN.test(model))) {
-    fail('Models must be 1-100 Claude model IDs such as claude-sonnet-5.5.');
+export function isClaudeModel(model) {
+  return typeof model === 'string' && CLAUDE_MODEL_PATTERN.test(model);
+}
+
+export function isApprovedCopilotModel(model) {
+  return isClaudeModel(model) || (typeof model === 'string' && Object.hasOwn(COPILOT_MODELS, model));
+}
+
+export function validateModels(models, { allowResponsesModels = COPILOT_RESPONSES_ROUTING } = {}) {
+  if (!Array.isArray(models) || !models.length || models.length > 100) {
+    fail('Models must be a list of 1-100 model IDs.');
   }
+  for (const model of models) {
+    if (!isApprovedCopilotModel(model)) {
+      fail(`Model ${typeof model === 'string' ? model.slice(0, 80) : '(invalid)'} is not approved; use Claude model IDs such as claude-sonnet-5.5 or one of: ${Object.keys(COPILOT_MODELS).join(', ')}.`);
+    }
+    if (COPILOT_MODELS[model]?.api === 'responses' && !allowResponsesModels) {
+      fail(`Model ${model} needs Copilot Responses routing, which LiteLLM breaks for per-user credentials until BerriAI/litellm#54093 ships (see BerriAI/litellm#45883).`);
+    }
+  }
+  if (!models.some(isClaudeModel)) fail('Models must include at least one Claude model.');
   return [...new Set(models)];
+}
+
+export function copilotRoute(model) {
+  const catalog = COPILOT_MODELS[model];
+  if (catalog?.api === 'responses') {
+    // An explicit custom_llm_provider stops LiteLLM from honoring mode=responses.
+    return {
+      model_name: model,
+      litellm_params: { model: `github_copilot/${model}`, litellm_credential_name: CREDENTIAL_NAME },
+      model_info: {
+        mode: 'responses',
+        max_input_tokens: catalog.maxInputTokens,
+        max_output_tokens: catalog.maxOutputTokens,
+      },
+    };
+  }
+  return {
+    model_name: model,
+    litellm_params: {
+      model: `github_copilot/${model}`,
+      custom_llm_provider: 'github_copilot',
+      litellm_credential_name: CREDENTIAL_NAME,
+    },
+    ...(catalog ? {
+      model_info: { max_input_tokens: catalog.maxInputTokens, max_output_tokens: catalog.maxOutputTokens },
+    } : {}),
+  };
 }
 
 async function request(fetcher, origin, masterKey, path, {
@@ -75,10 +132,15 @@ async function request(fetcher, origin, masterKey, path, {
 }
 
 function isPerUserCopilotRoute(deployment, model) {
+  const expected = copilotRoute(model);
   const params = deployment?.litellm_params ?? {};
-  return params.model === `github_copilot/${model}`
-    && params.custom_llm_provider === 'github_copilot'
-    && params.litellm_credential_name === CREDENTIAL_NAME;
+  const info = deployment?.model_info ?? {};
+  if (params.model !== expected.litellm_params.model
+    || params.litellm_credential_name !== CREDENTIAL_NAME
+    || (params.custom_llm_provider ?? null) !== (expected.litellm_params.custom_llm_provider ?? null)) {
+    return false;
+  }
+  return Object.entries(expected.model_info ?? {}).every(([field, value]) => info[field] === value);
 }
 
 async function ensureCredential(call) {
@@ -118,17 +180,7 @@ async function ensureModels(call, models) {
       }
       continue;
     }
-    await call('/model/new', {
-      method: 'POST',
-      body: {
-        model_name: model,
-        litellm_params: {
-          model: `github_copilot/${model}`,
-          custom_llm_provider: 'github_copilot',
-          litellm_credential_name: CREDENTIAL_NAME,
-        },
-      },
-    });
+    await call('/model/new', { method: 'POST', body: copilotRoute(model) });
     created.push(model);
   }
   return created;
@@ -205,10 +257,11 @@ export async function bootstrapLiteLLM({
   attempts = 24,
   delayMs = 5_000,
   storePromptsInSpendLogs,
+  allowResponsesModels = COPILOT_RESPONSES_ROUTING,
 }) {
   const origin = litellmOrigin(litellmUrl);
   validateMasterKey(masterKey);
-  const approved = validateModels([...models]);
+  const approved = validateModels([...models], { allowResponsesModels });
   const call = (path, options) => request(fetcher, origin, masterKey, path, options);
   const createdCredential = await ensureCredential(call);
   const createdModels = await ensureModels(call, approved);

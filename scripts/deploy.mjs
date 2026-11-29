@@ -6,7 +6,9 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { bootstrapLiteLLM, DEFAULT_MODELS, litellmOrigin, parsePromptStorage, validateModels } from './litellm-bootstrap.mjs';
+import {
+  bootstrapLiteLLM, COPILOT_MODELS, COPILOT_RESPONSES_ROUTING, DEFAULT_MODELS, litellmOrigin, parsePromptStorage, validateModels,
+} from './litellm-bootstrap.mjs';
 import { DEFAULT_INSTALLER, describeInstaller, writeInstaller } from './build-installer.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -22,6 +24,9 @@ const STATE_PERIMETER_API = '2026-01-01';
 const STATE_PERIMETER_PROFILE = 'terraform-state';
 const CLIENT_IP_SERVICE = 'https://api.ipify.org';
 const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+
+const copilotModelsHelp = () => Object.entries(COPILOT_MODELS)
+  .map(([id, { api }]) => (api === 'responses' && !COPILOT_RESPONSES_ROUTING ? `${id} (gated)` : id)).join(',');
 
 export const USAGE = `Usage: node scripts/deploy.mjs --subscription <id> [options]
 
@@ -41,7 +46,9 @@ Options:
   --prefix <name>        Resource prefix (default: ccgc-pilot)
   --location <region>    Azure region (default: swedencentral)
   --name-seed <seed>     Seed for globally unique names (default: litellm2)
-  --models <list>        Comma-separated model IDs (default: ${DEFAULT_MODELS.join(',')})
+  --models <list>        Comma-separated model IDs, including at least one Claude model
+                         (default: ${DEFAULT_MODELS.join(',')})
+                         Approved non-Claude Copilot models: ${copilotModelsHelp()}
   --secrets-file <path>  Private secrets file (default: ~/.config/ccgc/<subscription>/<prefix>.json)
   --github-repo <o/r>    Repository with the ccgc-admin environment (default: this checkout's repository)
   --state-client-ip <ip> Public IPv4 address Azure sees for this machine (default: detected with ${CLIENT_IP_SERVICE})

@@ -104,7 +104,7 @@ Without a gateway, the script stops before asking for your key.
    the LiteLLM administrator/master key. Input is hidden, and the key does
    not go into shell history.
 3. The script checks LiteLLM readiness and its database connection, the key
-   owner, the employee role, the key expiry, and the Claude models available
+   owner, the employee role, the key expiry, and the approved models available
    to the key.
 4. GitHub's device page opens automatically in your browser. Enter the code
    that the script displays and approve with your own GitHub account that has
@@ -117,7 +117,7 @@ Without a gateway, the script stops before asking for your key.
    that connection and fails.
 6. Before saving anything, the script verifies the key owner, the connected
    GitHub account, and the exact per-user `github-copilot-user` route for
-   every visible Claude model. It also checks model discovery, the
+   every visible approved model. It also checks model discovery, the
    human-readable model name, the approved output limit, and one real bounded
    inference response.
 7. It then stores the key in macOS Keychain, writes the non-secret profile,
@@ -149,7 +149,8 @@ It contains:
 - LiteLLM gateway URL
 - verified LiteLLM user ID and GitHub login
 - selected per-user Copilot credential name and isolated Keychain identifier
-- approved Claude model IDs
+- approved model IDs
+- the context limit for approved non-Claude Copilot models, if any
 
 It does not contain:
 
@@ -203,7 +204,11 @@ Desktop Gateway configuration, and updates
 `~/.claude/settings.json`. The settings update:
 
 - sets the enrolled LiteLLM gateway as `ANTHROPIC_BASE_URL`
-- configures the default approved model
+- configures the default approved model, always a Claude model
+- adds a `/model` picker row for each approved non-Claude Copilot model and
+  keeps any picker rows you added yourself
+- sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to the smallest context window of the
+  approved non-Claude Copilot models, or removes it when there are none
 - enables gateway model discovery
 - installs the enterprise `apiKeyHelper`
 - sets a one-minute helper cache
@@ -311,6 +316,8 @@ The doctor fails closed and reports the first actionable problem. It verifies:
 - the per-user `github-copilot-user` route for every approved model, and an
   unchanged model catalog (if it changed, run `configure`)
 - the approved model ID and human-readable discovery name
+- the `/model` picker rows and context limit for approved non-Claude Copilot
+  models
 - the Sonnet 5.5 128K output limit
 - one real bounded inference response
 - Desktop's saved gateway, credential helper, discovery setting, and local
@@ -338,6 +345,13 @@ The key is never written to the profile or Claude settings.
 
 Use `/model` inside Claude Code to select another approved model. Do not add
 provider keys or override the LiteLLM gateway URL.
+
+Approved non-Claude Copilot models, such as `gemini-4-neon`, appear at the end
+of `/model` as "GitHub Copilot model through the enterprise gateway". You can
+also start Claude Code with one, for example `claude --model gemini-4-neon`.
+Anthropic does not support Claude Code with non-Claude models, so features can
+differ from Claude models. They are for the Claude Code CLI only; see
+[Non-Claude Copilot models](../../README.md#non-claude-copilot-models).
 
 ## 9. Claude Desktop
 

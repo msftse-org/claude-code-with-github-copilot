@@ -1,4 +1,5 @@
 import { ensureGitHubMcp, GITHUB_MCP_ROUTES } from './github-mcp.mjs';
+import { isApprovedCopilotModel, isClaudeModel } from './litellm-bootstrap.mjs';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -115,8 +116,8 @@ async function modelsForUser(fetcher, origin, masterKey) {
   if (!Array.isArray(result.data)) fail('LiteLLM returned an invalid model list.');
   const models = [...new Set(result.data
     .map(model => model?.id)
-    .filter(model => typeof model === 'string' && /^claude-[a-z0-9.-]+$/.test(model)))];
-  if (!models.length) fail('LiteLLM has no approved Claude models available.');
+    .filter(isApprovedCopilotModel))];
+  if (!models.some(isClaudeModel)) fail('LiteLLM has no approved Claude models available.');
   return models;
 }
 

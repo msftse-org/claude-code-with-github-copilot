@@ -17,7 +17,9 @@ DESKTOP_DATA_PATH="$HOME/Library/Application Support/Claude-3p"
 DESKTOP_ACTIVE_PATH=''
 # Credentials, provider switches, and model overrides that bypass or break enterprise routing.
 CONFLICTING_ENV_KEYS='ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_CUSTOM_HEADERS ANTHROPIC_MODEL ANTHROPIC_SMALL_FAST_MODEL ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY'
-MANAGED_ENV_KEYS='ANTHROPIC_BASE_URL ANTHROPIC_DEFAULT_MODEL CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY CLAUDE_CODE_API_KEY_HELPER_TTL_MS CLAUDE_CODE_AUTO_MODE_SERVER'
+MANAGED_ENV_KEYS='ANTHROPIC_BASE_URL ANTHROPIC_DEFAULT_MODEL CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY CLAUDE_CODE_API_KEY_HELPER_TTL_MS CLAUDE_CODE_AUTO_MODE_SERVER CLAUDE_CODE_MAX_CONTEXT_TOKENS'
+# Marks the /model picker rows this script writes for approved non-Claude Copilot models.
+MODEL_PICKER_MARKER='GitHub Copilot model through the enterprise gateway'
 TEMP_DIR=''
 FRESH_START_APPROVED=0
 SETTINGS_RESET=0
@@ -635,6 +637,9 @@ verify_litellm_profile() {
   local count=0
   local connected=0
   local seen='|'
+  local copilot_routes
+  local max_input
+  local max_context=''
 
   user_id="$(json_value "$expected" liteLLMUserId)"
   login="$(json_value "$expected" githubLogin)"
@@ -669,7 +674,7 @@ verify_litellm_profile() {
   while json_array "$tmp_dir/models.json" "data.$index" >/dev/null 2>&1; do
     model="$(json_value "$tmp_dir/models.json" "data.$index.id")"
     index=$(( index + 1 ))
-    [[ "$model" =~ ^claude-[a-z0-9.-]+$ ]] || continue
+    is_claude_model "$model" || continue
     case "$seen" in *"|$model|"*) continue ;; esac
     route_index=0
     matches=0
@@ -689,6 +694,46 @@ verify_litellm_profile() {
     count=$(( count + 1 ))
   done
   [ "$count" -gt 0 ] || fail 'this personal key has no approved Claude models'
+
+  # Non-Claude models follow the Claude models, so models.0 stays a Claude
+  # default. Models without a per-user Copilot route are not this setup's.
+  index=0
+  while json_array "$tmp_dir/models.json" "data.$index" >/dev/null 2>&1; do
+    model="$(json_value "$tmp_dir/models.json" "data.$index.id")"
+    index=$(( index + 1 ))
+    if is_claude_model "$model" || ! valid_model_id "$model"; then
+      continue
+    fi
+    case "$seen" in *"|$model|"*) continue ;; esac
+    route_index=0
+    matches=0
+    copilot_routes=0
+    while json_array "$tmp_dir/routes.json" "data.$route_index" >/dev/null 2>&1; do
+      if [ "$(json_value "$tmp_dir/routes.json" "data.$route_index.model_name")" = "$model" ]; then
+        matches=$(( matches + 1 ))
+        if [ "$(json_raw "$tmp_dir/routes.json" "data.$route_index.litellm_params.model" || true)" = "github_copilot/$model" ]; then
+          [ "$(json_raw "$tmp_dir/routes.json" "data.$route_index.litellm_params.litellm_credential_name" || true)" = "$credential" ] ||
+            fail 'a Copilot model has a conflicting GitHub credential route'
+          max_input="$(json_raw "$tmp_dir/routes.json" "data.$route_index.model_info.max_input_tokens" || true)"
+          [ "$(/usr/bin/plutil -type "data.$route_index.model_info.max_input_tokens" "$tmp_dir/routes.json" 2>/dev/null || true)" = integer ] &&
+            [[ "$max_input" =~ ^[1-9][0-9]{3,7}$ ]] ||
+            fail 'a Copilot model route has no valid context limit'
+          if [ -z "$max_context" ] || [ "$max_input" -lt "$max_context" ]; then
+            max_context="$max_input"
+          fi
+          copilot_routes=$(( copilot_routes + 1 ))
+        fi
+      fi
+      route_index=$(( route_index + 1 ))
+    done
+    [ "$copilot_routes" -gt 0 ] || continue
+    [ "$copilot_routes" -eq "$matches" ] || fail 'a Copilot model also has a route to another provider'
+    /usr/bin/plutil -insert "models.$count" -string "$model" "$output"
+    seen="${seen}${model}|"
+    count=$(( count + 1 ))
+  done
+  /usr/bin/plutil -remove maxContextTokens "$output" >/dev/null 2>&1 || true
+  [ -z "$max_context" ] || /usr/bin/plutil -insert maxContextTokens -integer "$max_context" "$output"
   /usr/bin/plutil -convert json "$output"
   /bin/chmod 0600 "$output"
 }
@@ -1064,6 +1109,94 @@ client_model() {
   printf '%s' "$1"
 }
 
+valid_model_id() {
+  [[ "$1" =~ ^[a-z0-9][a-z0-9.-]{0,63}$ ]]
+}
+
+is_claude_model() {
+  [[ "$1" =~ ^claude-[a-z0-9.-]+$ ]]
+}
+
+# Prints the profile's approved non-Claude Copilot models, one per line.
+profile_copilot_models() {
+  local index=0
+  local model
+  while model="$(json_raw "$1" "models.$index")"; do
+    index=$(( index + 1 ))
+    is_claude_model "$model" || printf '%s\n' "$model"
+  done
+}
+
+# Prints the models of the /model picker rows this script wrote, one per line.
+model_picker_rows() {
+  local index=0
+  while /usr/bin/plutil -type "modelPicker.options.$index" "$1" >/dev/null 2>&1; do
+    if [ "$(json_raw "$1" "modelPicker.options.$index.description" || true)" = "$MODEL_PICKER_MARKER" ]; then
+      printf '%s\n' "$(json_raw "$1" "modelPicker.options.$index.model" || true)"
+    fi
+    index=$(( index + 1 ))
+  done
+}
+
+# Removes the /model picker rows this script wrote and any container they leave
+# empty. Other rows and settings stay. Fails when modelPicker has another shape.
+strip_model_picker_rows() {
+  local file="$1"
+  local type
+  local count=0
+  local removed=0
+  local index
+  type="$(/usr/bin/plutil -type modelPicker "$file" 2>/dev/null || true)"
+  [ -n "$type" ] || return 0
+  [ "$type" = dictionary ] || return 1
+  type="$(/usr/bin/plutil -type modelPicker.options "$file" 2>/dev/null || true)"
+  if [ -n "$type" ]; then
+    [ "$type" = array ] || return 1
+    while /usr/bin/plutil -type "modelPicker.options.$count" "$file" >/dev/null 2>&1; do
+      count=$(( count + 1 ))
+    done
+    index=$(( count - 1 ))
+    while [ "$index" -ge 0 ]; do
+      if [ "$(json_raw "$file" "modelPicker.options.$index.description" || true)" = "$MODEL_PICKER_MARKER" ]; then
+        /usr/bin/plutil -remove "modelPicker.options.$index" "$file" || return 1
+        removed=$(( removed + 1 ))
+      fi
+      index=$(( index - 1 ))
+    done
+    if [ "$removed" -gt 0 ] && [ "$removed" -eq "$count" ]; then
+      /usr/bin/plutil -remove modelPicker.options "$file" || return 1
+    fi
+  fi
+  if [ "$(/usr/bin/plutil -extract modelPicker json -o - "$file" 2>/dev/null)" = '{}' ]; then
+    /usr/bin/plutil -remove modelPicker "$file" || return 1
+  fi
+}
+
+# Claude Code's gateway discovery lists only Claude models, so non-Claude
+# Copilot models get /model picker rows after the built-in lineup.
+add_model_picker_rows() {
+  local file="$1"
+  local profile="$2"
+  local model
+  local index
+  while IFS= read -r model; do
+    [ -n "$model" ] || continue
+    /usr/bin/plutil -type modelPicker "$file" >/dev/null 2>&1 ||
+      /usr/bin/plutil -insert modelPicker -dictionary "$file"
+    /usr/bin/plutil -type modelPicker.options "$file" >/dev/null 2>&1 ||
+      /usr/bin/plutil -insert modelPicker.options -array "$file"
+    index=0
+    while /usr/bin/plutil -type "modelPicker.options.$index" "$file" >/dev/null 2>&1; do
+      index=$(( index + 1 ))
+    done
+    /usr/bin/plutil -insert "modelPicker.options.$index" -dictionary "$file"
+    /usr/bin/plutil -insert "modelPicker.options.$index.model" -string "$model" "$file"
+    /usr/bin/plutil -insert "modelPicker.options.$index.description" -string "$MODEL_PICKER_MARKER" "$file"
+  done <<EOF
+$(profile_copilot_models "$profile")
+EOF
+}
+
 plist_set_string() {
   local file="$1"
   local path="$2"
@@ -1080,12 +1213,20 @@ prepare_settings() {
   local default_model="$2"
   local output="$3"
   local mode="$4"
+  local profile="$5"
   local key
   local desired
   local existing
   local permission_mode=''
+  local max_context
 
+  max_context="$(json_raw "$profile" maxContextTokens || true)"
   require_no_conflicting_shell_env "$gateway"
+  if [ -n "$max_context" ]; then
+    existing="$(printenv CLAUDE_CODE_MAX_CONTEXT_TOKENS 2>/dev/null || true)"
+    [ -z "$existing" ] || [ "$existing" = "$max_context" ] ||
+      fail "shell environment setting CLAUDE_CODE_MAX_CONTEXT_TOKENS conflicts with the approved Copilot models; run 'unset CLAUDE_CODE_MAX_CONTEXT_TOKENS' and retry"
+  fi
   while IFS='=' read -r key desired; do
     existing="$(printenv "$key" 2>/dev/null || true)"
     if [ -n "$existing" ] && [ "$existing" != "$desired" ]; then
@@ -1128,6 +1269,12 @@ CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1
 CLAUDE_CODE_API_KEY_HELPER_TTL_MS=60000
 CLAUDE_CODE_AUTO_MODE_SERVER=0
 EOF
+  # Claude Code applies this window to model IDs it does not recognize, such as
+  # non-Claude Copilot models; it is the smallest prompt limit among them.
+  [ -z "$max_context" ] || plist_set_string "$output" env.CLAUDE_CODE_MAX_CONTEXT_TOKENS "$max_context"
+  strip_model_picker_rows "$output" ||
+    fail 'Claude settings modelPicker must be an object with an options list; fix or remove it and retry'
+  add_model_picker_rows "$output" "$profile"
   permission_mode="$(json_raw "$output" permissions.defaultMode || true)"
   if [ -z "$permission_mode" ]; then
     plist_set_string "$output" permissions.defaultMode manual
@@ -1187,6 +1334,7 @@ enroll() {
   local previous_key=''
   local default_model
   local model_count
+  local copilot_models
   local expected_login
   local login
   local user_code
@@ -1355,7 +1503,7 @@ enroll() {
   verify_litellm_profile "$gateway" "$api_key" "$tmp_dir/profile.json" "$tmp_dir" "$tmp_dir/verified-profile.json"
   default_model="$(json_value "$tmp_dir/verified-profile.json" models.0)"
   verify_gateway_access "$gateway" "$api_key" "$default_model" "$tmp_dir"
-  prepare_settings "$gateway" "$default_model" "$tmp_dir/settings.json" "$enrollment_mode"
+  prepare_settings "$gateway" "$default_model" "$tmp_dir/settings.json" "$enrollment_mode" "$tmp_dir/verified-profile.json"
   prepare_desktop_config "$gateway" "$tmp_dir/desktop.json"
   prepare_desktop_install "$tmp_dir" "$enrollment_mode"
   verify_github_mcp "$gateway" "$api_key" "$tmp_dir"
@@ -1370,10 +1518,14 @@ enroll() {
     fail 'could not install the enterprise profile and Claude settings'
   fi
 
-  model_count="$(json_array "$PROFILE_PATH" models | /usr/bin/grep -o '"claude-[^"]*"' | /usr/bin/wc -l | /usr/bin/tr -d ' ')"
+  model_count="$(json_array "$PROFILE_PATH" models | /usr/bin/grep -o '"[^"]*"' | /usr/bin/wc -l | /usr/bin/tr -d ' ')"
+  copilot_models="$(profile_copilot_models "$PROFILE_PATH" | /usr/bin/paste -sd ',' - | /usr/bin/sed 's/,/, /g')"
   printf 'Enrollment complete for GitHub account %s.\n' "$login"
   printf 'Configured %s approved model(s). The employee key expires at %s.\n' \
     "$model_count" "$expiry"
+  if [ -n "$copilot_models" ]; then
+    printf 'Non-Claude Copilot models in the Claude Code /model picker: %s\n' "$copilot_models"
+  fi
   report_backups
   if [ -d '/Applications/Claude.app' ]; then
     printf 'Claude Desktop gateway configuration updated automatically. Quit and reopen Desktop to apply it.\n'
@@ -1453,7 +1605,7 @@ configure() {
   default_model="$(json_value "$PROFILE_PATH" models.0)"
   reset_fresh_start_state
   preflight_fresh_start "$gateway" routing configure
-  prepare_settings "$gateway" "$default_model" "$tmp_dir/settings.json" routing
+  prepare_settings "$gateway" "$default_model" "$tmp_dir/settings.json" routing "$PROFILE_PATH"
   prepare_desktop_config "$gateway" "$tmp_dir/desktop.json"
   prepare_desktop_install "$tmp_dir" routing
   /bin/cp "$PROFILE_PATH" "$tmp_dir/verified-profile.json"
@@ -1480,6 +1632,8 @@ doctor() {
   local api_key
   local tmp_dir
   local desktop_version
+  local max_context
+  local copilot_models
 
   require_macos_tools
   require_claude_version
@@ -1492,7 +1646,7 @@ doctor() {
   gateway="$(json_value "$PROFILE_PATH" gateway)"
   validate_gateway "$gateway"
   default_model="$(json_value "$PROFILE_PATH" models.0)"
-  [[ "$default_model" =~ ^claude-[a-z0-9.-]+$ ]] ||
+  is_claude_model "$default_model" ||
     fail 'enterprise profile contains an invalid default model'
   expected_model="$(client_model "$default_model")"
   helper="$(installed_helper)"
@@ -1530,6 +1684,15 @@ doctor() {
     fail 'Claude settings do not use the installed enterprise credential helper'
   json_raw "$SETTINGS_PATH" permissions.defaultMode >/dev/null 2>&1 ||
     fail 'Claude permission default is missing'
+  max_context="$(json_raw "$PROFILE_PATH" maxContextTokens || true)"
+  if [ -n "$max_context" ] && [ -n "${CLAUDE_CODE_MAX_CONTEXT_TOKENS-}" ] &&
+    [ "$CLAUDE_CODE_MAX_CONTEXT_TOKENS" != "$max_context" ]; then
+    fail "shell environment setting CLAUDE_CODE_MAX_CONTEXT_TOKENS conflicts with the approved Copilot models; run 'unset CLAUDE_CODE_MAX_CONTEXT_TOKENS'"
+  fi
+  [ "$(json_raw "$SETTINGS_PATH" env.CLAUDE_CODE_MAX_CONTEXT_TOKENS || true)" = "$max_context" ] ||
+    fail 'Claude context window for the approved Copilot models is not configured; run configure'
+  [ "$(model_picker_rows "$SETTINGS_PATH")" = "$(profile_copilot_models "$PROFILE_PATH")" ] ||
+    fail 'Claude /model picker does not list the approved Copilot models; run configure'
   if json_raw "$PROFILE_PATH" apiKey >/dev/null 2>&1 ||
     json_raw "$PROFILE_PATH" token >/dev/null 2>&1; then
     fail 'enterprise profile must not contain credentials'
@@ -1541,7 +1704,8 @@ doctor() {
   verify_gateway_health "$gateway" "$tmp_dir/health.json"
   api_key="$(direct_profile_key)"
   verify_litellm_profile "$gateway" "$api_key" "$PROFILE_PATH" "$tmp_dir" "$tmp_dir/verified-profile.json"
-  [ "$(json_array "$PROFILE_PATH" models)" = "$(json_array "$tmp_dir/verified-profile.json" models)" ] ||
+  [ "$(json_array "$PROFILE_PATH" models)" = "$(json_array "$tmp_dir/verified-profile.json" models)" ] &&
+    [ "$max_context" = "$(json_raw "$tmp_dir/verified-profile.json" maxContextTokens || true)" ] ||
     fail 'enterprise profile models changed; run configure to refresh them'
   verify_gateway_access "$gateway" "$api_key" "$default_model" "$tmp_dir"
   verify_desktop_config "$gateway"
@@ -1561,6 +1725,10 @@ doctor() {
   fi
   printf 'GitHub account: %s\n' "$(json_value "$PROFILE_PATH" githubLogin)"
   printf 'Default model: %s (%s)\n' "$default_model" "$(model_display_name "$default_model")"
+  copilot_models="$(profile_copilot_models "$PROFILE_PATH" | /usr/bin/paste -sd ',' - | /usr/bin/sed 's/,/, /g')"
+  if [ -n "$copilot_models" ]; then
+    printf 'Non-Claude Copilot models: %s (Claude Code CLI; context window %s tokens)\n' "$copilot_models" "$max_context"
+  fi
   printf 'Local settings, Keychain, binding, model discovery, output limit, and inference are healthy.\n'
 }
 

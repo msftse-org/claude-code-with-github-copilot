@@ -65,7 +65,7 @@ the image are illustrative, not the supported catalog.
 | [`infra/terraform/`](infra/terraform) | Terraform (`azapi`) definition of the platform; the default deploy engine |
 | [`infra/main.bicep`](infra/main.bicep) and [`infra/modules/litellm.bicep`](infra/modules/litellm.bicep) | Equivalent Bicep definition: Container Apps, PostgreSQL, Key Vault, VNet, NAT, private DNS, Log Analytics |
 | [`scripts/deploy.mjs`](scripts/deploy.mjs) | Administrator deploy: Terraform state storage behind a network security perimeter, plan or what-if preview, deployment, readiness, bootstrap, GitHub environment |
-| [`scripts/litellm-bootstrap.mjs`](scripts/litellm-bootstrap.mjs) | Idempotently registers the per-user Copilot credential and Claude model routes |
+| [`scripts/litellm-bootstrap.mjs`](scripts/litellm-bootstrap.mjs) | Idempotently registers the per-user Copilot credential and the approved model routes (Claude, plus any approved non-Claude Copilot models) |
 | [`.github/workflows/ccgc-employee-access.yml`](.github/workflows/ccgc-employee-access.yml) and [`scripts/enterprise-actions-access.mjs`](scripts/enterprise-actions-access.mjs) | Employee enrollment and revocation |
 | [`scripts/employee-access.mjs`](scripts/employee-access.mjs) | `npm run access`: the same enrollment and revocation from an administrator's computer, using the deploy secrets file |
 | [`scripts/ccgc-enterprise-macos.sh`](scripts/ccgc-enterprise-macos.sh) | Standalone employee setup for macOS: `enroll`, `doctor`, `models`, `configure`, and `token` (Claude's key helper). It has no gateway built in. |
@@ -123,6 +123,48 @@ environment.
 - Models that require adaptive thinking reject explicit fixed-budget thinking.
 - Claude Code omits the Advisor server tool whenever `ANTHROPIC_BASE_URL` points to a custom gateway.
 - Auto mode uses Claude Code's local classifier (`CLAUDE_CODE_AUTO_MODE_SERVER=0`) instead of Anthropic-only server verdicts.
+
+### Non-Claude Copilot models
+
+Claude models stay the default, and `--models` must include at least one.
+Administrators can also approve non-Claude Copilot models from a short
+catalog (`COPILOT_MODELS` in
+[`scripts/litellm-bootstrap.mjs`](scripts/litellm-bootstrap.mjs)). Bootstrap
+routes each one through the same per-user `github-copilot-user` credential,
+with the Copilot API that serves it and its Copilot context and output
+limits. IDs outside the catalog are rejected.
+
+| Model | Copilot API | Context / output tokens | Status |
+|---|---|---|---|
+| `gemini-4-neon` | Chat Completions | 983,040 / 65,536 | Enabled |
+| `grok-4.7` | Responses only | 372,000 / 128,000 | Gated |
+| `gpt-6.2-astra` | Responses only | 1,050,000 / 128,000 | Gated |
+
+- **Evidence (2026-11-29, local gateway on the pinned LiteLLM `1.111.0`
+  image, Claude Code `2.1.332` CLI):** `gemini-4-neon` completed a real Bash
+  tool call through the employee key. `grok-4.7` failed with
+  `github_copilot_auth_type per_user_oauth requires litellm_credential_name`.
+  The Azure pilot and Claude Desktop were not tested with these models.
+- **Responses gate:** LiteLLM `1.111.0` cannot send a per-user OAuth
+  credential to Copilot's Responses API
+  ([BerriAI/litellm#45883](https://github.com/BerriAI/litellm/issues/45883);
+  fix in [#54093](https://github.com/BerriAI/litellm/pull/54093)). Bootstrap
+  therefore rejects Responses-only models while `COPILOT_RESPONSES_ROUTING` is
+  `false`. Turn it on only in the same change that pins an image containing
+  the fix, then re-verify with the real client.
+- **Limits** come from a live Copilot `/models` snapshot. Re-check them when
+  Copilot changes a model.
+- **Client setup:** Claude Code's gateway discovery lists only Claude models,
+  so setup adds a `/model` picker row for each approved non-Claude model,
+  described as "GitHub Copilot model through the enterprise gateway". Claude
+  Code does not know these models' context windows, so setup also sets
+  `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to the smallest approved non-Claude window.
+  Larger-window models therefore compact earlier than they need to. Setup
+  owns this variable and removes it when no non-Claude model is approved.
+- **Support:** Anthropic does not support Claude Code with non-Claude models
+  through a gateway. Claude Code reports them as unrecognized models, and
+  tool use, thinking, and caching depend on the model and on LiteLLM's
+  translation. Treat them as Claude Code CLI only.
 
 ### Deployment verification
 

@@ -36,7 +36,9 @@ function mockFetch(existingUsers: object[] = []) {
       return response({ users: existingUsers, total_pages: 1 });
     }
     if (url.pathname === '/v1/models') {
-      return response({ data: [{ id: 'claude-sonnet-5.5' }, { id: 'claude-haiku-4.5' }, { id: 'gpt-4o' }] });
+      return response({ data: [
+        { id: 'claude-sonnet-5.5' }, { id: 'claude-haiku-4.5' }, { id: 'gemini-4-neon' }, { id: 'gpt-4o' },
+      ] });
     }
     if (url.pathname === '/user/new' || url.pathname === '/user/update' || url.pathname === '/user/delete'
       || url.pathname.includes('/user_connection')) {
@@ -67,7 +69,7 @@ test('Actions enrollment creates a scoped 90-day key for a non-invited LiteLLM u
   assert.equal(result.key, employeeKey);
   assert.equal(result.reusedUser, false);
   assert.equal(calls.find(call => call.url.hostname === 'api.github.com')?.userAgent, 'ccgc-employee-access');
-  assert.deepEqual(result.models, ['claude-sonnet-5.5', 'claude-haiku-4.5']);
+  assert.deepEqual(result.models, ['claude-sonnet-5.5', 'claude-haiku-4.5', 'gemini-4-neon']);
   const create = calls.find(call => call.url.pathname === '/user/new');
   assert.equal(create?.body?.user_role, 'internal_user');
   assert.equal(create?.body?.send_invite_email, false);

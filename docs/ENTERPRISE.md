@@ -71,7 +71,7 @@ portal, under the perimeter's **Profiles**.
   `LITELLM_URL` and secret `LITELLM_MASTER_KEY` (skipped with
   `--skip-github`).
 - **LiteLLM database:** credential `github-copilot-user` (per-user OAuth) and
-  one route per Claude model. Enrolling an employee adds an internal user
+  one route per approved model. Enrolling an employee adds an internal user
   with a 90-day key. The employee's GitHub connection is stored encrypted
   with the salt key.
 
@@ -186,6 +186,12 @@ options: `--engine bicep`, `--prefix`, `--location`,
 `--state-client-ip <ipv4>` when a VPN or proxy makes Azure see a different
 address than `https://api.ipify.org` reports.
 
+`--models` must include at least one Claude model, and employees' default is
+always a Claude model. It also accepts the approved non-Claude Copilot models
+that `--help` lists. Responses-only models such as `grok-4.7` are rejected
+until the pinned LiteLLM image can route them. See
+[Non-Claude Copilot models](../README.md#non-claude-copilot-models).
+
 On a first deployment, the app's Key Vault references can fail while the new
 role assignment propagates. Run the same command again.
 
@@ -296,8 +302,8 @@ the users and keys appear in the LiteLLM UI as usual.
 ### What enroll and revoke do
 
 - **Enroll** creates or reuses the LiteLLM user that matches the GitHub
-  account ID and issues a 90-day key. The key covers the Claude models
-  LiteLLM currently advertises and is limited to inference, model-info, and
+  account ID and issues a 90-day key. The key covers the Claude and approved
+  non-Claude Copilot models LiteLLM currently advertises and is limited to inference, model-info, and
   own-connection routes. The run summary, or your terminal for local runs,
   shows the key and the employee's setup command, along with the setup file
   built for your gateway. Send the key and the file to the employee

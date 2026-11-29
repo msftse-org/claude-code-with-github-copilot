@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bootstrapLiteLLM } from '../scripts/litellm-bootstrap.mjs';
+import { bootstrapLiteLLM, validateModels } from '../scripts/litellm-bootstrap.mjs';
 
 const masterKey = `sk-${'m'.repeat(32)}`;
 const litellmUrl = 'https://litellm.example';
 
 interface Deployment {
   model_name: string;
-  litellm_params: Record<string, string>;
+  litellm_params: Record<string, string | null>;
+  model_info?: Record<string, unknown>;
 }
 
 function json(value: unknown, status = 200) {
@@ -174,4 +175,54 @@ test('bootstrap reports models that LiteLLM never advertises', async () => {
     }),
     /did not advertise these models: claude-haiku-4\.5/,
   );
+});
+
+test('bootstrap routes approved non-Claude Copilot models by the Copilot API that serves them', async () => {
+  const litellm = fakeLiteLLM({});
+  const result = await bootstrapLiteLLM({
+    litellmUrl,
+    masterKey,
+    models: ['claude-sonnet-5.5', 'gemini-4-neon', 'grok-4.7'],
+    fetcher: litellm.fetcher,
+    sleep: noWait,
+    allowResponsesModels: true,
+  });
+  assert.deepEqual(result.createdModels, ['claude-sonnet-5.5', 'gemini-4-neon', 'grok-4.7']);
+  const created = litellm.calls.filter(call => call.url.pathname === '/model/new').map(call => call.body);
+  assert.deepEqual(created.slice(1), [{
+    ...copilotRoute('gemini-4-neon'),
+    model_info: { max_input_tokens: 983_040, max_output_tokens: 65_536 },
+  }, {
+    model_name: 'grok-4.7',
+    litellm_params: { model: 'github_copilot/grok-4.7', litellm_credential_name: 'github-copilot-user' },
+    model_info: { mode: 'responses', max_input_tokens: 372_000, max_output_tokens: 128_000 },
+  }]);
+
+  // LiteLLM reads a Responses route back with a null provider; an existing route with
+  // the wrong mode or limit is not this bootstrap's.
+  const stored = created.slice(1).map(body => body as unknown as Deployment);
+  stored[1]!.litellm_params.custom_llm_provider = null;
+  const rerun = fakeLiteLLM({
+    credential: {
+      credential_values: { github_copilot_auth_type: 'per_user_oauth' },
+      credential_info: { custom_llm_provider: 'github_copilot' },
+    },
+    deployments: [copilotRoute('claude-sonnet-5.5'), ...stored],
+  });
+  const again = await bootstrapLiteLLM({ litellmUrl, masterKey, models: ['claude-sonnet-5.5', 'gemini-4-neon', 'grok-4.7'],
+    fetcher: rerun.fetcher, sleep: noWait, allowResponsesModels: true });
+  assert.deepEqual(again.createdModels, []);
+  const chatMode = fakeLiteLLM({ deployments: [{ ...stored[1]!, model_info: { max_input_tokens: 372_000, max_output_tokens: 128_000 } }] });
+  await assert.rejects(
+    bootstrapLiteLLM({ litellmUrl, masterKey, models: ['claude-sonnet-5.5', 'grok-4.7'], fetcher: chatMode.fetcher,
+      sleep: noWait, allowResponsesModels: true }),
+    /grok-4\.7 exists but is not routed only to github-copilot-user/,
+  );
+});
+
+test('model validation requires a Claude default and gates Responses-only Copilot models', () => {
+  assert.deepEqual(validateModels(['claude-sonnet-5.5', 'gemini-4-neon']), ['claude-sonnet-5.5', 'gemini-4-neon']);
+  assert.throws(() => validateModels(['gemini-4-neon']), /at least one Claude model/);
+  assert.throws(() => validateModels(['claude-sonnet-5.5', 'gpt-4o']), /gpt-4o is not approved/);
+  assert.throws(() => validateModels(['claude-sonnet-5.5', 'grok-4.7']), /grok-4\.7 needs Copilot Responses routing.*litellm#54093/);
 });
