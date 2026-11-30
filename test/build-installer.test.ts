@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { buildInstaller, parseOptions, stampGateway } from '../scripts/build-installer.mjs';
+import { buildInstaller, parseOptions, stampGateway, writeInstaller } from '../scripts/build-installer.mjs';
 
 const exec = promisify(execFile);
 const employeeScript = new URL('../scripts/ccgc-enterprise-macos.sh', import.meta.url);
@@ -64,5 +64,24 @@ test('setup file uses the deployed LITELLM_URL and is written privately with its
     await assert.rejects(buildInstaller(parsed, { run }), /HTTPS origin/);
     assert.equal(await readFile(installer.path, 'utf8'), content);
     assert.deepEqual(await readdir(join(directory, 'nested')), ['setup.command']);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('Claude and Codex onboarding build separate client-specific installers', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'ccgc-client-installers-'));
+  try {
+    const claudePath = join(directory, 'ccgc-enterprise-setup.command');
+    const codexPath = join(directory, 'ccgc-codex-setup.command');
+    await writeInstaller({ gateway: 'https://litellm.example', client: 'claude-code', output: claudePath });
+    await writeInstaller({ gateway: 'https://litellm.example', client: 'codex', output: codexPath });
+    const claude = await readFile(claudePath, 'utf8');
+    const codex = await readFile(codexPath, 'utf8');
+    assert.match(claude, /^CLIENT_NAME='Claude'$/m);
+    assert.doesNotMatch(claude, /CCGC Codex macOS setup/);
+    assert.match(codex, /^CLIENT_NAME='Codex'$/m);
+    assert.match(codex, /CCGC Codex macOS setup/);
+    assert.notEqual(claudePath, codexPath);
+    await exec('/bin/bash', ['-n', claudePath]);
+    await exec('/bin/bash', ['-n', codexPath]);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

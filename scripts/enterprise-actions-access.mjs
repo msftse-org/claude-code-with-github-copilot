@@ -1,7 +1,6 @@
 import { ensureGitHubMcp, GITHUB_MCP_ROUTES } from './github-mcp.mjs';
 import { randomUUID } from 'node:crypto';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isCodexModel } from './litellm-bootstrap.mjs';
 
 const CREDENTIAL_NAME = 'github-copilot-user';
 const EMPLOYEE_KEY_ROUTES = [
@@ -110,22 +109,42 @@ async function findUser(fetcher, origin, masterKey, accountId) {
   return user;
 }
 
-async function modelsForUser(fetcher, origin, masterKey) {
+async function modelsForUser(fetcher, origin, masterKey, client) {
   const result = await jsonRequest(fetcher, new URL('/v1/models', origin), { masterKey });
   if (!Array.isArray(result.data)) fail('LiteLLM returned an invalid model list.');
   const models = [...new Set(result.data
     .map(model => model?.id)
-    .filter(model => typeof model === 'string' && /^claude-[a-z0-9.-]+$/.test(model)))];
-  if (!models.length) fail('LiteLLM has no approved Claude models available.');
+    .filter(model => client === 'codex' ? isCodexModel(model)
+      : typeof model === 'string' && /^claude-[a-z0-9.-]+$/.test(model)))];
+  if (!models.length) fail(`LiteLLM has no approved ${client === 'codex' ? 'Codex' : 'Claude'} models available.`);
+  if (client === 'codex') {
+    const info = await jsonRequest(fetcher, new URL('/model/info', origin), { masterKey });
+    if (!Array.isArray(info.data)) fail('LiteLLM returned invalid model route information.');
+    for (const model of models) {
+      const routes = info.data.filter(route => route?.model_name === model);
+      if (!routes.length || routes.some(route => route.litellm_params?.model !== `github_copilot/${model}`
+        || route.litellm_params?.litellm_credential_name !== CREDENTIAL_NAME
+        || ![undefined, 'github_copilot'].includes(route.litellm_params?.custom_llm_provider)
+        || route.model_info?.mode !== 'responses')) {
+        fail(`Codex model ${model} must use native Copilot Responses with ${CREDENTIAL_NAME}.`);
+      }
+    }
+  }
   return models;
 }
 
 async function ensureUser(fetcher, origin, masterKey, account, models, existing) {
   if (existing) {
+    const info = await jsonRequest(fetcher, new URL(`/user/info?user_id=${encodeURIComponent(existing.user_id)}`, origin), { masterKey });
+    const previous = info.user_info;
+    if (previous?.user_id !== existing.user_id || !Array.isArray(previous.models)
+      || previous.models.some(model => typeof model !== 'string')) {
+      fail('Cannot safely preserve the existing employee model grants.');
+    }
     await jsonRequest(fetcher, new URL('/user/update', origin), {
       masterKey,
       method: 'POST',
-      body: { user_id: existing.user_id, user_alias: account.login, models },
+      body: { user_id: existing.user_id, user_alias: account.login, models: [...new Set([...previous.models, ...models])] },
     });
     return existing.user_id;
   }
@@ -177,14 +196,33 @@ async function revokeUser(fetcher, origin, masterKey, userId) {
   });
 }
 
+async function revokeClient(fetcher, origin, masterKey, userId, client) {
+  const result = await jsonRequest(fetcher, new URL(`/user/info?user_id=${encodeURIComponent(userId)}`, origin), { masterKey });
+  if (result.user_id !== userId || !Array.isArray(result.keys) || result.keys.length > 10_000) {
+    fail('Cannot safely identify the employee application keys.');
+  }
+  const keys = result.keys.filter(key => key?.metadata?.ccgc_purpose === client);
+  if (keys.some(key => key.user_id !== userId || !/^[a-f0-9]{64}$/.test(key.token))) {
+    fail('LiteLLM returned an invalid application key identifier.');
+  }
+  if (keys.length) {
+    await jsonRequest(fetcher, new URL('/key/delete', origin), {
+      masterKey, method: 'POST', body: { keys: keys.map(key => key.token) },
+    });
+  }
+  return keys.length;
+}
+
 export async function manageEmployeeAccess({
   action,
+  client = 'claude-code',
   githubLogin,
   litellmUrl,
   masterKey,
   fetcher = fetch,
 }) {
-  if (action !== 'enroll' && action !== 'revoke') fail('Unsupported action.');
+  if (!['enroll', 'revoke', 'revoke-client'].includes(action)) fail('Unsupported action.');
+  if (client !== 'claude-code' && client !== 'codex') fail('Client must be claude-code or codex.');
   const requestedLogin = validateLogin(githubLogin);
   const origin = validateOrigin(litellmUrl);
   const adminKey = validateMasterKey(masterKey);
@@ -195,11 +233,15 @@ export async function manageEmployeeAccess({
     if (existing) await revokeUser(fetcher, origin, adminKey, existing.user_id);
     return { action, githubLogin: account.login, deleted: existing ? 1 : 0 };
   }
+  if (action === 'revoke-client') {
+    const deletedKeys = existing ? await revokeClient(fetcher, origin, adminKey, existing.user_id, client) : 0;
+    return { action, client, githubLogin: account.login, deletedKeys };
+  }
 
   const mcp = await ensureGitHubMcp({ litellmUrl: origin, masterKey: adminKey, fetcher });
-  const models = await modelsForUser(fetcher, origin, adminKey);
+  const models = await modelsForUser(fetcher, origin, adminKey, client);
   const userId = await ensureUser(fetcher, origin, adminKey, account, models, existing);
-  const keyAlias = `ccgc-claude-${randomUUID()}`;
+  const keyAlias = `ccgc-${client === 'codex' ? 'codex' : 'claude'}-${randomUUID()}`;
   const generated = await jsonRequest(fetcher, new URL('/key/generate', origin), {
     masterKey: adminKey,
     method: 'POST',
@@ -211,7 +253,7 @@ export async function manageEmployeeAccess({
       allowed_routes: [...EMPLOYEE_KEY_ROUTES, ...GITHUB_MCP_ROUTES],
       object_permission: { mcp_servers: [mcp.serverId], mcp_tool_permissions: { [mcp.serverId]: ['web_search'] } },
       metadata: {
-        ccgc_purpose: 'claude-code',
+        ccgc_purpose: client,
         github_login: account.login,
         github_account_id: account.accountId,
       },
@@ -224,6 +266,7 @@ export async function manageEmployeeAccess({
   }
   return {
     action,
+    client,
     githubLogin: account.login,
     userId,
     key: generated.key,
@@ -232,63 +275,4 @@ export async function manageEmployeeAccess({
     reusedUser: Boolean(existing),
     gateway: origin,
   };
-}
-
-function requiredEnvironment(name) {
-  const value = process.env[name];
-  if (!value) fail(`Required workflow setting ${name} is missing.`);
-  return value;
-}
-
-async function main() {
-  const action = requiredEnvironment('ACTION');
-  const result = await manageEmployeeAccess({
-    action,
-    githubLogin: requiredEnvironment('GITHUB_USERNAME'),
-    litellmUrl: requiredEnvironment('LITELLM_URL'),
-    masterKey: requiredEnvironment('LITELLM_MASTER_KEY'),
-  });
-  if (action === 'revoke') {
-    process.stdout.write(`Revoked LiteLLM access for ${result.githubLogin}; deleted user: ${result.deleted}.\n`);
-    process.stdout.write(`## CCGC access revoked for \`${result.githubLogin}\`\n\n`);
-    process.stdout.write(`- Deleted LiteLLM users (with their keys and Copilot connection): ${result.deleted}\n`);
-    process.stdout.write('\nClaude Code stops working on its next request.\n');
-    return;
-  }
-  const summary = [
-    `## CCGC enrollment for \`${result.githubLogin}\``,
-    '',
-    `LiteLLM key (expires **${result.expiresAt}**):`,
-    '',
-    '```text',
-    result.key,
-    '```',
-    '',
-    'Send this key to the employee through a private channel. Anyone who can read this workflow run can use it until it expires or is revoked.',
-    '',
-    `Also send the setup file built for ${result.gateway} (\`ccgc-enterprise-setup.command\`, attached to this workflow run or built with \`npm run installer\`). The employee saves it in Downloads and runs:`,
-    '',
-    '```sh',
-    'bash "$HOME/Downloads/ccgc-enterprise-setup.command"',
-    '```',
-    '',
-    `The generic repository script needs the gateway instead: \`bash ccgc-enterprise-macos.sh enroll --gateway ${result.gateway}\`.`,
-    '',
-    'Paste the key when prompted. GitHub opens automatically; approve with the Copilot account for this employee. Then run `claude`.',
-    '',
-    'The key lasts 90 days. Ask IT to issue another key to renew it. Never share the key.',
-    '',
-    `Approved models: ${result.models.join(', ')}`,
-    '',
-    'GitHub MCP web search is included. Setup installs GitHub CLI (gh) if missing, reuses a matching login, or starts GitHub CLI authorization. Rerun the same setup file if interrupted.',
-  ].join('\n');
-  process.stdout.write(`Created a 90-day LiteLLM key for ${result.githubLogin}. The key is in the protected run summary.\n`);
-  process.stdout.write(`${summary}\n`);
-}
-
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  main().catch(error => {
-    console.error(error instanceof Error ? error.message : 'Employee access workflow failed.');
-    process.exitCode = 1;
-  });
 }

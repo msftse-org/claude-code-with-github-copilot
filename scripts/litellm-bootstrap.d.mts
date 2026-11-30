@@ -1,5 +1,8 @@
 export const CREDENTIAL_NAME: 'github-copilot-user';
 export const DEFAULT_MODELS: readonly string[];
+export const DEFAULT_CODEX_MODEL: 'gpt-6.1-sol';
+export function isCodexModel(model: unknown): model is string;
+export function validateCodexModels(models: readonly string[]): string[];
 
 export function litellmOrigin(value: string): string;
 export function validateModels(models: readonly string[]): string[];
@@ -18,6 +21,7 @@ export interface BootstrapOptions {
   litellmUrl: string;
   masterKey: string;
   models?: readonly string[];
+  codexModels?: readonly string[];
   fetcher?: typeof fetch;
   sleep?: (milliseconds: number) => Promise<void>;
   attempts?: number;

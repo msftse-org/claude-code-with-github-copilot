@@ -13,7 +13,7 @@ function response(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
 }
 
-function mockFetch(existingUsers: object[] = []) {
+function mockFetch(existingUsers: Array<{ models?: string[]; [key: string]: unknown }> = [], keys: object[] = []) {
   const calls: Array<{
     url: URL;
     method: string;
@@ -35,8 +35,17 @@ function mockFetch(existingUsers: object[] = []) {
     if (url.pathname === '/user/list') {
       return response({ users: existingUsers, total_pages: 1 });
     }
+    if (url.pathname === '/user/info') {
+      return response({ user_id: userId, user_info: { ...existingUsers[0], models: existingUsers[0]?.models ?? [] }, keys });
+    }
+    if (url.pathname === '/key/delete') return response({ deleted_keys: keys.length });
+    if (url.pathname === '/model/info') return response({ data: [{
+      model_name: 'gpt-6.1-sol',
+      litellm_params: { model: 'github_copilot/gpt-6.1-sol', litellm_credential_name: 'github-copilot-user' },
+      model_info: { mode: 'responses', max_input_tokens: 200_000 },
+    }] });
     if (url.pathname === '/v1/models') {
-      return response({ data: [{ id: 'claude-sonnet-5.5' }, { id: 'claude-haiku-4.5' }, { id: 'gpt-4o' }] });
+      return response({ data: [{ id: 'claude-sonnet-5.5' }, { id: 'claude-haiku-4.5' }, { id: 'gpt-6.1-sol' }] });
     }
     if (url.pathname === '/user/new' || url.pathname === '/user/update' || url.pathname === '/user/delete'
       || url.pathname.includes('/user_connection')) {
@@ -54,7 +63,7 @@ function mockFetch(existingUsers: object[] = []) {
   return { calls, fetcher };
 }
 
-test('Actions enrollment creates a scoped 90-day key for a non-invited LiteLLM user', async () => {
+test('enrollment creates a scoped 90-day key for a non-invited LiteLLM user', async () => {
   const { calls, fetcher } = mockFetch();
   const result = await manageEmployeeAccess({
     action: 'enroll',
@@ -80,7 +89,7 @@ test('Actions enrollment creates a scoped 90-day key for a non-invited LiteLLM u
     .every(call => call.authorization?.startsWith('Bearer sk-')), true);
 });
 
-test('Actions enrollment reuses the LiteLLM user identified by immutable GitHub account ID', async () => {
+test('enrollment reuses the LiteLLM user identified by immutable GitHub account ID', async () => {
   const existing = {
     user_id: userId,
     user_role: 'internal_user',
@@ -100,7 +109,7 @@ test('Actions enrollment reuses the LiteLLM user identified by immutable GitHub 
   assert.equal(calls.some(call => call.url.pathname === '/user/new'), false);
 });
 
-test('Actions revocation disconnects Copilot before deleting the LiteLLM user', async () => {
+test('revocation disconnects Copilot before deleting the LiteLLM user', async () => {
   const existing = {
     user_id: userId,
     user_role: 'internal_user',
@@ -120,7 +129,7 @@ test('Actions revocation disconnects Copilot before deleting the LiteLLM user', 
   assert.equal(calls.find(call => call.url.pathname === '/user/delete')?.body?.user_ids instanceof Array, true);
 });
 
-test('Actions rejects unsafe LiteLLM origins before making requests', async () => {
+test('employee access rejects unsafe LiteLLM origins before making requests', async () => {
   const { calls, fetcher } = mockFetch();
   await assert.rejects(manageEmployeeAccess({
     action: 'enroll',
@@ -141,4 +150,51 @@ test('every enrollment grants only the configured web-search MCP server and tool
   assert.deepEqual(key?.object_permission, { mcp_servers: ['ccgc-github-web-search'], mcp_tool_permissions: { 'ccgc-github-web-search': ['web_search'] } });
   assert.equal((key?.allowed_routes as string[]).includes('/v1/mcp/server'), false);
   assert.equal(key?.duration, '90d');
+});
+
+for (const client of ['claude-code', 'codex'] as const) {
+  test(`${client} enrollment preserves the other client's user grants but scopes its own key`, async () => {
+    const previous = client === 'codex' ? ['claude-sonnet-5.5'] : ['gpt-6.1-sol'];
+    const { calls, fetcher } = mockFetch([{
+      user_id: userId, user_role: 'internal_user', models: previous,
+      metadata: { github_account_id: githubAccountId },
+    }]);
+    const result = await manageEmployeeAccess({
+      action: 'enroll', client, githubLogin, litellmUrl: 'https://litellm.example', masterKey, fetcher,
+    });
+    const update = calls.find(call => call.url.pathname === '/user/update')?.body;
+    assert.ok((update?.models as string[]).includes(previous[0]!));
+    const key = calls.find(call => call.url.pathname === '/key/generate')?.body;
+    assert.deepEqual(key?.models, result.models);
+    assert.equal((key?.metadata as Record<string, unknown>).ccgc_purpose, client);
+    assert.ok(result.models.every(model => model.startsWith(client === 'codex' ? 'gpt-' : 'claude-')));
+    assert.equal(calls.some(call => call.url.pathname.includes('user_connection')), false);
+    assert.equal(calls.some(call => call.url.pathname === '/key/update'), false);
+  });
+}
+
+test('client revocation deletes only the selected client keys and never disconnects Copilot', async () => {
+  const { calls, fetcher } = mockFetch([{
+    user_id: userId, user_role: 'internal_user', metadata: { github_account_id: githubAccountId },
+  }], [
+    { token: 'a'.repeat(64), user_id: userId, metadata: { ccgc_purpose: 'codex' } },
+    { token: 'b'.repeat(64), user_id: userId, metadata: { ccgc_purpose: 'claude-code' } },
+  ]);
+  const result = await manageEmployeeAccess({
+    action: 'revoke-client', client: 'codex', githubLogin, litellmUrl: 'https://litellm.example', masterKey, fetcher,
+  });
+  assert.equal(result.deletedKeys, 1);
+  assert.deepEqual(calls.find(call => call.url.pathname === '/key/delete')?.body, { keys: ['a'.repeat(64)] });
+  assert.equal(calls.some(call => call.url.pathname === '/user/delete' || call.url.pathname.includes('user_connection')), false);
+});
+
+test('Codex enrollment rejects bridge or shared-provider routes before granting access', async () => {
+  const { calls, fetcher } = mockFetch();
+  const broken: typeof fetch = async (input, init) => new URL(String(input)).pathname === '/model/info'
+    ? response({ data: [{ model_name: 'gpt-6.1-sol', litellm_params: { model: 'openai/gpt-6.1-sol' } }] })
+    : fetcher(input, init);
+  await assert.rejects(manageEmployeeAccess({
+    action: 'enroll', client: 'codex', githubLogin, litellmUrl: 'https://litellm.example', masterKey, fetcher: broken,
+  }), /native Copilot Responses/);
+  assert.equal(calls.some(call => call.url.pathname === '/user/new' || call.url.pathname === '/key/generate'), false);
 });

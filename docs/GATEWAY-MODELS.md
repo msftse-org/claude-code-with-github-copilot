@@ -70,7 +70,7 @@ For example, test Sonnet 5.5 with this Messages request body.
 ```
 
 Enrollment and renewal populate access from the gateway's current `claude-`
-catalog. Keep manually scoped pilot access separate from that workflow.
+catalog. Keep manually scoped pilot access separate from that process.
 
 In the dashboard, **Your Models → Personal** uses the browser sign-in's scope.
 If it shows an earlier subset after an access update, sign out and sign back in.
@@ -100,7 +100,7 @@ in one gateway session.
 1. Register an approved direct Anthropic primary under a separate routing
    name such as `anth-sonnet-seat`, backed by `anthropic/claude-sonnet-5-5`.
    Keep the existing `claude-sonnet-5.5` Copilot route and its binding. The
-   enrollment workflow selects `claude-` routing names, and the installer
+   Claude enrollment command selects `claude-` routing names, and the installer
    requires each selected route to use the matching Copilot model and
    `github-copilot-user` credential. For a clearer Desktop picker, set
    `model_info.display_name` on the pilot route and choose distinct labels

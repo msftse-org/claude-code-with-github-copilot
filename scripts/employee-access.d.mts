@@ -1,11 +1,13 @@
 import type { CommandRunner, Installer } from './build-installer.mjs';
-import type { EnrolledAccess, RevokedAccess } from './enterprise-actions-access.mjs';
+import type { EnrolledAccess, RevokedAccess, RevokedClientAccess } from './enterprise-actions-access.mjs';
 
 export const USAGE: string;
 export const DEFAULT_CONFIG_ROOT: string;
 
 export interface EmployeeAccessOptions {
-  action: 'enroll' | 'revoke';
+  action: 'enroll' | 'revoke' | 'revoke-client';
+  client?: 'claude-code' | 'codex';
+  model?: string;
   githubLogin: string;
   prefix: string;
   subscription?: string;
@@ -18,7 +20,7 @@ export interface EmployeeAccessOptions {
 export interface AccessOutcome {
   secretsFile: string;
   installer?: Installer;
-  result: EnrolledAccess | RevokedAccess;
+  result: EnrolledAccess | RevokedAccess | RevokedClientAccess;
 }
 
 export function parseOptions(argv: string[]): EmployeeAccessOptions | { help: true };
