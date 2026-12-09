@@ -6,6 +6,15 @@ employees use Claude Code with their own GitHub Copilot seats. See the
 For catalog changes on a running gateway, see
 [Gateway model operations](GATEWAY-MODELS.md).
 
+For optional Codex CLI/Desktop alongside Claude, see [Codex setup](CODEX.md).
+Use `--codex-models gpt-6.1-sol` during deployment, or register the route on an
+existing gateway without an infrastructure redeploy as described there.
+Enrollment accepts `--client codex`; the default remains `claude-code`.
+Renewal retains existing user-level model grants, but each new key remains
+client-scoped. **`revoke` offboards the employee from both clients**;
+`revoke-client --client codex` removes only Codex keys. Serialize local
+enrollment/renewal commands for the same employee.
+
 ## What gets deployed
 
 Terraform ([`infra/terraform`](../infra/terraform), the default) and Bicep
@@ -69,9 +78,10 @@ portal, under the perimeter's **Profiles**.
 
 ### GitHub and LiteLLM objects
 
-- **GitHub:** environment `ccgc-admin`, restricted to `main`, with variable
-  `LITELLM_URL` and secret `LITELLM_MASTER_KEY` (skipped with
-  `--skip-github`).
+- **GitHub:** environment `ccgc-admin`, restricted to `main`, with the public
+  `LITELLM_URL` variable for CLI gateway discovery (skipped with
+  `--skip-github`). Deployment does not upload master keys to GitHub;
+  previously configured GitHub secrets are left unchanged.
 - **LiteLLM database:** credential `github-copilot-user` (per-user OAuth) and
   one route per Claude model. Enrolling an employee adds an internal user
   with a 90-day key. The employee's GitHub connection is stored encrypted
@@ -138,9 +148,10 @@ The last two changes together bring the total to about $400 a month.
   public IPv4 address that the state perimeter admits. Without it, pass the
   address with `--state-client-ip`.
 - Node.js 24 and a checkout of this repository
-- GitHub CLI signed in as an administrator of the repository that runs the
-  employee-access workflow (`npm run access` needs it only to read
-  `LITELLM_URL` when you don't pass `--gateway`)
+- GitHub CLI signed in as an administrator of the repository if publishing
+  the optional `LITELLM_URL` variable (`--skip-github` skips this).
+  `npm run access` needs GitHub CLI only to read `LITELLM_URL` when you
+  don't pass `--gateway`.
 
 ## Deploy or update
 
@@ -167,7 +178,7 @@ The confirmed run:
 3. Waits for `/health/readiness` to report the database connected.
 4. Registers the per-user credential `github-copilot-user` and the Claude
    model routes, then waits until every replica advertises them.
-5. Sets `LITELLM_URL` and the `LITELLM_MASTER_KEY` secret in the `ccgc-admin`
+5. Sets only the public `LITELLM_URL` variable in the `ccgc-admin`
    GitHub environment, creating the environment restricted to `main` if
    needed. Use `--skip-github` to configure it yourself, or `--github-repo
    owner/repo` to target another repository.
@@ -288,13 +299,13 @@ these ways:
   `ccgc-admin` GitHub environment. Pass `--gateway https://<litellm-host>`
   to skip GitHub, `--github-repo owner/repo` to read another repository, or
   `--output <path>` to write it elsewhere.
-- Each enroll run of the employee-access workflow attaches it as the
-  `ccgc-enterprise-setup` artifact, built from `main` and kept for 30 days.
+- `npm run access -- enroll <login>` writes it locally while issuing the
+  employee's key.
 
 Every build prints the file's SHA-256. Publish it so employees can check the
 file with `shasum -a 256`. Employees run the file with
 `bash "$HOME/Downloads/ccgc-enterprise-setup.command"`, which works without
-the executable bit that the zipped artifact drops.
+the executable bit, which may be lost when distributing a zipped file.
 
 Rebuild the file after updating the repository so new enrollments get the
 current script. Enrolled Macs keep the gateway they enrolled with. If the
@@ -306,17 +317,9 @@ rebuilt file.
 Every enrollment includes GitHub MCP web search. See [MCP setup and existing-key
 migration](GITHUB-MCP.md) before updating previously enrolled employees.
 
-Run **Actions > CCGC employee access** from `main`, or use the CLI:
-
-```bash
-gh workflow run ccgc-employee-access.yml -f action=enroll -f github_username=<login>
-gh workflow run ccgc-employee-access.yml -f action=revoke -f github_username=<login>
-```
-
 ### From your computer
 
-`npm run access` does the same from a checkout of this repository, without
-GitHub Actions:
+Run `npm run access` from an administrator's checkout of this repository:
 
 ```bash
 npm run access -- enroll <login>
@@ -334,18 +337,17 @@ and writes the employee setup file to `dist/`. Options:
 - `--installer <path>` writes the setup file elsewhere.
 
 Another administrator needs a copy of the secrets file from your password
-manager, saved with mode `0600`. Local runs leave no Actions run history, but
-the users and keys appear in the LiteLLM UI as usual.
+manager, saved with mode `0600`. Users and keys appear in the LiteLLM UI.
 
 ### What enroll and revoke do
 
 - **Enroll** creates or reuses the LiteLLM user that matches the GitHub
   account ID and issues a 90-day key. The key covers the Claude models
   LiteLLM currently advertises and is limited to inference, model-info, and
-  own-connection routes. The run summary, or your terminal for local runs,
-  shows the key and the employee's setup command, along with the setup file
+  own-connection routes. Your terminal shows the key and the employee's
+  setup command, along with the setup file
   built for your gateway. Send the key and the file to the employee
-  privately. Anyone who can read the run or your terminal output can use the
+  privately. Anyone who can read your terminal output can use the
   key.
 - **Renew** by enrolling again. Earlier keys stay valid until they expire or
   are deleted on the LiteLLM UI's **Virtual Keys** page.
@@ -354,7 +356,7 @@ the users and keys appear in the LiteLLM UI as usual.
 - Keys keep the model list they were issued with. Enroll again after adding
   models.
 
-Consider adding required reviewers to the `ccgc-admin` environment.
+Keep the private deployment secrets file accessible only to authorized administrators.
 
 ## Monitor users and usage
 
@@ -373,7 +375,7 @@ from the secrets file.
 
 - **Master key:** replace `litellmMasterKey` in the secrets file with a new
   `sk-` value and re-run the confirmed deploy. This updates Key Vault, rolls
-  a new revision, and updates the GitHub secret. Employee keys are unaffected.
+  a new revision. Employee keys are unaffected.
 - **Salt key:** never rotate it in place. Rotation requires a new database,
   and every employee must enroll again.
 

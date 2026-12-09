@@ -1,5 +1,10 @@
 # Enterprise Mac setup and operation
 
+This page covers **Claude Code**. For optional Codex CLI and desktop setup
+alongside Claude, use the [Codex guide](../CODEX.md). Codex needs its own key
+and Node.js 24; the Claude setup below still does not need Node.js. GPT routes
+are not added to Claude Desktop's model list.
+
 This guide covers standalone macOS enrollment with a personal LiteLLM key.
 Claude Code calls the enterprise LiteLLM gateway directly with that key, and
 LiteLLM serves each request through the employee's own GitHub Copilot
@@ -39,14 +44,13 @@ Required:
 - The setup file `ccgc-enterprise-setup.command` and your 90-day personal key
   from Enterprise IT
 
-Enterprise IT issues the key with the `CCGC employee access` GitHub Actions
-workflow (`enroll` action). The workflow creates or reuses your LiteLLM user
-and a new 90-day key. Its protected run summary shows the key, its expiry, the
-approved models, and your setup command, and attaches the setup file built
-for your organization's gateway.
-Anyone who can read that workflow run can use the key until it expires or is
-revoked, so IT keeps repository read access limited and sends the key only
-through an approved private channel.
+Enterprise IT issues the key with `npm run access -- enroll <login>` from an
+administrator's computer. The command creates or reuses your LiteLLM user
+and issues a new 90-day key. It prints the key, expiry, approved models, and
+setup command to the administrator's terminal and writes the setup file
+built for your organization's gateway.
+Anyone who can read that terminal output can use the key until it expires or
+is revoked, so IT sends the key only through an approved private channel.
 
 The setup file is the repository's `scripts/ccgc-enterprise-macos.sh` with
 your organization's LiteLLM URL built in, so you run it without options. IT
@@ -85,7 +89,7 @@ bash "$HOME/Downloads/ccgc-enterprise-setup.command"
 ```
 
 Run it with `bash` as shown. Double-clicking a downloaded file can be blocked
-by Gatekeeper, and a file extracted from the workflow artifact is not
+by Gatekeeper, and a file extracted from a zip archive may not be
 executable. If IT gave you the generic repository script instead, pass the
 LiteLLM HTTPS origin, without a path:
 `bash ccgc-enterprise-macos.sh enroll --gateway https://LITELLM_HOST`.
@@ -100,7 +104,7 @@ Without a gateway, the script stops before asking for your key.
    is used, whether to back them up and start from scratch after
    verification, or cancel. Cancelling changes nothing. See
    [Fresh start and backups](#fresh-start-and-backups).
-2. Paste your personal key from the enrollment workflow when prompted, not
+2. Paste your personal key from Enterprise IT when prompted, not
    the LiteLLM administrator/master key. Input is hidden, and the key does
    not go into shell history.
 3. The script checks LiteLLM readiness and its database connection, the key
@@ -416,7 +420,7 @@ If Keychain access fails, confirm that:
 
 ## 12. Binding changes and revocation
 
-The Actions workflow's `revoke` action removes the employee's LiteLLM user,
+IT's `npm run access -- revoke <login>` command removes the employee's LiteLLM user,
 keys, and Copilot connection. Personal keys also expire after 90 days.
 The employee needs a newly issued key after expiry or revocation.
 Routine service updates do not require re-enrollment.
@@ -435,9 +439,9 @@ Do not delete or edit the profile to bypass an identity conflict.
 |---|---|
 | Desktop cannot load the organization's model list | Run the updated script's `configure` command, then quit and reopen Desktop. It replaces stale local gateway URLs and retired credential-helper paths without re-enrollment. If policy is managed, contact IT. |
 | LiteLLM health check fails | Ask IT to check gateway reachability and confirm `/health/readiness` reports `status: healthy` and `db: connected`. A gateway health failure does not require a new personal key. |
-| `the supplied LiteLLM key has expired` | The personal key passed its expiry. Ask IT to run the enrollment workflow again and use the new key. |
-| `the supplied LiteLLM key was rejected (revoked, blocked, or mistyped)` | Re-copy the key from the workflow summary without extra characters. If it still fails, the key was revoked; ask IT for a new one. |
-| `the supplied key is not a personal employee key` | The administrator (master) key was entered. Use only the personal key from the enrollment workflow summary. |
+| `the supplied LiteLLM key has expired` | The personal key passed its expiry. Ask IT to run enrollment again and use the new key. |
+| `the supplied LiteLLM key was rejected (revoked, blocked, or mistyped)` | Re-copy the key provided by IT without extra characters. If it still fails, the key was revoked; ask IT for a new one. |
+| `the supplied key is not a personal employee key` | The administrator (master) key was entered. Use only the personal key provided by IT. |
 | Enrollment rejects the GitHub identity | Approve as the exact account named by the script; do not use another person's Copilot seat. |
 | Enrollment says the LiteLLM user is connected to a different GitHub account | Contact Enterprise IT; do not approve with another account. |
 | GitHub authorization expired | Run `enroll` again with the same key and approve the displayed code promptly. |

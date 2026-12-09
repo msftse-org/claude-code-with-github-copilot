@@ -5,14 +5,20 @@ mode) with Claude models supplied by **each employee's own GitHub Copilot
 seat**, through one central [LiteLLM](https://github.com/BerriAI/litellm)
 gateway on Azure.
 
+**Optional Codex support:** the same gateway can also serve Copilot GPT models
+to the unmodified Codex CLI and desktop app over native `/v1/responses`.
+Codex has a separate key and configuration, while sharing the employee's own
+Copilot connection with Claude. It is opt-in; existing Claude defaults stay
+unchanged. See the [Codex guide and verification status](docs/CODEX.md).
+
 - Claude Code talks directly to LiteLLM with a **personal 90-day LiteLLM
   virtual key**. There is no broker, API Management, or custom authentication.
 - LiteLLM's native **per-user GitHub Copilot OAuth** credential
   (`github-copilot-user`) resolves every request to the key owner's own GitHub
   connection, so one employee's key can never use another employee's Copilot
   plan.
-- Enterprise IT issues and revokes keys from a protected **GitHub Actions**
-  workflow. Employees run one macOS script, paste the key, and approve GitHub
+- Enterprise IT issues and revokes keys from an administrator's computer with
+  **`npm run access`**. Employees run one macOS script, paste the key, and approve GitHub
   in their browser.
 
 ## Architecture
@@ -21,11 +27,13 @@ gateway on Azure.
 flowchart LR
   subgraph Mac["Employee Mac"]
     CC["Claude Code CLI / Desktop"]
+    CX["Codex CLI / Desktop (opt-in)"]
     KC["macOS Keychain<br/>personal LiteLLM key"]
     CC -- apiKeyHelper --> KC
+    CX -- "command-backed auth: separate key" --> KC
   end
+  IT["Enterprise IT<br/>npm run access"]
   subgraph GH["GitHub"]
-    ACT["Actions: CCGC employee access<br/>environment ccgc-admin"]
     COP["GitHub Copilot API"]
   end
   subgraph AZ["Azure"]
@@ -34,8 +42,9 @@ flowchart LR
     KV["Key Vault<br/>private endpoint"]
     NAT["NAT gateway<br/>static egress IP"]
   end
-  ACT -- "master key: create user + 90-day key" --> LL
+  IT -- "master key: create user + 90-day key" --> LL
   CC -- "HTTPS, Bearer personal key" --> LL
+  CX -- "HTTPS /v1/responses, Codex key" --> LL
   LL -- "users, keys, encrypted GitHub tokens" --> PG
   LL -. "master key, salt key, DB URL" .-> KV
   LL -- "key owner's own Copilot token" --> NAT --> COP
@@ -43,15 +52,16 @@ flowchart LR
 
 | Step | What happens |
 |---|---|
-| Enroll | An administrator runs **Actions > CCGC employee access > enroll** with the employee's GitHub username. The workflow resolves the immutable GitHub account ID, creates or reuses a LiteLLM `internal_user`, and issues a 90-day key restricted to the Claude models and inference routes. |
+| Enroll | An administrator runs `npm run access -- enroll <login>` with the employee's GitHub username. The command resolves the immutable GitHub account ID, creates or reuses a LiteLLM `internal_user`, and issues a 90-day key restricted to the Claude models and inference routes. |
 | Set up | The employee runs the setup file from Enterprise IT, which is the macOS script with the deployment's LiteLLM URL built in, pastes the key, and approves GitHub's device flow, which the script starts through LiteLLM. The script checks that the connected GitHub login matches the key owner, verifies the model routes with a small inference request, stores the key in Keychain, and configures Claude Code. |
 | Use | Claude Code sends the key to LiteLLM. LiteLLM authenticates it, applies model, budget, and rate policy, records spend under that user, and calls Copilot with that user's own GitHub connection. |
-| Revoke | **Actions > CCGC employee access > revoke** disconnects the user's GitHub connection and deletes the LiteLLM user with all its keys. |
+| Revoke | `npm run access -- revoke <login>` disconnects the user's GitHub connection and deletes the LiteLLM user with all its keys. |
+| Revoke one client | `npm run access -- revoke-client <login> --client codex` (or `claude-code`) deletes only that client's keys. The other client and shared Copilot connection remain available. |
 
 ### Illustrative SSO flow
 
 The image below depicts an SSO-based variant, not the implemented enrollment
-flow. This repository uses GitHub Actions enrollment and personal 90-day
+flow. This repository uses administrator CLI enrollment and personal 90-day
 LiteLLM keys; SSO and `lite login --pkce` are not configured. Model names in
 the image are illustrative, not the supported catalog.
 
@@ -66,10 +76,11 @@ the image are illustrative, not the supported catalog.
 | [`infra/main.bicep`](infra/main.bicep) and [`infra/modules/litellm.bicep`](infra/modules/litellm.bicep) | Equivalent Bicep definition: Container Apps, PostgreSQL, Key Vault, VNet, NAT, private DNS, Log Analytics |
 | [`scripts/deploy.mjs`](scripts/deploy.mjs) | Administrator deploy: Terraform state storage behind a network security perimeter, plan or what-if preview, deployment, readiness, bootstrap, GitHub environment |
 | [`scripts/litellm-bootstrap.mjs`](scripts/litellm-bootstrap.mjs) | Idempotently registers the per-user Copilot credential and Claude model routes |
-| [`.github/workflows/ccgc-employee-access.yml`](.github/workflows/ccgc-employee-access.yml) and [`scripts/enterprise-actions-access.mjs`](scripts/enterprise-actions-access.mjs) | Employee enrollment and revocation |
-| [`scripts/employee-access.mjs`](scripts/employee-access.mjs) | `npm run access`: the same enrollment and revocation from an administrator's computer, using the deploy secrets file |
-| [`scripts/ccgc-enterprise-macos.sh`](scripts/ccgc-enterprise-macos.sh) | Standalone employee setup for macOS: `enroll`, `doctor`, `models`, `configure`, and `token` (Claude's key helper). It has no gateway built in. |
-| [`scripts/build-installer.mjs`](scripts/build-installer.mjs) | `npm run installer`: builds the employee setup file, the macOS script with a deployment's LiteLLM URL built in |
+| [`scripts/enterprise-actions-access.mjs`](scripts/enterprise-actions-access.mjs) | Shared employee enrollment and revocation library |
+| [`scripts/employee-access.mjs`](scripts/employee-access.mjs) | `npm run access`: enrollment and revocation from an administrator's computer, using the deploy secrets file |
+| [`scripts/ccgc-enterprise-macos.sh`](scripts/ccgc-enterprise-macos.sh) | Claude-only standalone employee setup for macOS: `enroll`, `doctor`, `models`, `configure`, and `token` (Claude's key helper). Builds to `dist/ccgc-enterprise-setup.command`. |
+| [`scripts/ccgc-codex-macos.sh`](scripts/ccgc-codex-macos.sh) and [`scripts/codex-client.mjs`](scripts/codex-client.mjs) | Separate Codex onboarding and runtime: native TOML merge, bounded model catalog, Keychain auth, and restricted stdio GitHub MCP transport. Builds to `dist/ccgc-codex-setup.command`; requires Node.js 24. |
+| [`scripts/build-installer.mjs`](scripts/build-installer.mjs) | `npm run installer`: builds distinct Claude or Codex employee setup artifacts with the deployment's LiteLLM URL built in; select Codex with `--client codex`. |
 | [`test/`](test) | Synthetic tests for every script |
 
 ## Getting started

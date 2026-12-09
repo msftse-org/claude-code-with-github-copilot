@@ -10,6 +10,19 @@ export const DEFAULT_MODELS = Object.freeze([
 ]);
 
 const MODEL_PATTERN = /^claude-[a-z0-9.-]{1,64}$/;
+export const DEFAULT_CODEX_MODEL = 'gpt-6.1-sol';
+const CODEX_MODEL_PATTERN = /^gpt-[a-z0-9][a-z0-9.-]{1,63}$/;
+
+export function isCodexModel(model) {
+  return typeof model === 'string' && CODEX_MODEL_PATTERN.test(model);
+}
+
+export function validateCodexModels(models) {
+  if (!Array.isArray(models) || models.length > 100 || models.some(model => !isCodexModel(model))) {
+    fail('Codex models must be a list of at most 100 explicit gpt- model IDs served by Copilot Responses.');
+  }
+  return [...new Set(models)];
+}
 
 function fail(message) {
   throw new Error(message);
@@ -78,6 +91,12 @@ async function request(fetcher, origin, masterKey, path, {
 
 function isPerUserCopilotRoute(deployment, model) {
   const params = deployment?.litellm_params ?? {};
+  if (isCodexModel(model)) {
+    return params.model === `github_copilot/${model}`
+      && (params.custom_llm_provider === undefined || params.custom_llm_provider === 'github_copilot')
+      && params.litellm_credential_name === CREDENTIAL_NAME
+      && deployment?.model_info?.mode === 'responses';
+  }
   return params.model === `github_copilot/${model}`
     && params.custom_llm_provider === 'github_copilot'
     && params.litellm_credential_name === CREDENTIAL_NAME;
@@ -126,9 +145,10 @@ async function ensureModels(call, models) {
         model_name: model,
         litellm_params: {
           model: `github_copilot/${model}`,
-          custom_llm_provider: 'github_copilot',
+          ...(!isCodexModel(model) && { custom_llm_provider: 'github_copilot' }),
           litellm_credential_name: CREDENTIAL_NAME,
         },
+        ...(isCodexModel(model) && { model_info: { mode: 'responses' } }),
       },
     });
     created.push(model);
@@ -202,6 +222,7 @@ export async function bootstrapLiteLLM({
   litellmUrl,
   masterKey,
   models = DEFAULT_MODELS,
+  codexModels = [],
   fetcher = fetch,
   sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)),
   attempts = 24,
@@ -210,7 +231,7 @@ export async function bootstrapLiteLLM({
 }) {
   const origin = litellmOrigin(litellmUrl);
   validateMasterKey(masterKey);
-  const approved = validateModels([...models]);
+  const approved = [...validateModels([...models]), ...validateCodexModels(codexModels)];
   const call = (path, options) => request(fetcher, origin, masterKey, path, options);
   const createdCredential = await ensureCredential(call);
   const createdModels = await ensureModels(call, approved);

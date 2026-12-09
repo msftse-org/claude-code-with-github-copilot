@@ -261,7 +261,7 @@ test('Terraform opens nothing in the state perimeter when it cannot detect the c
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test('confirmed Terraform deploy stores state in Azure, bootstraps LiteLLM, and gives GitHub the master key only on stdin', async () => {
+test('confirmed Terraform deploy stores state in Azure, bootstraps LiteLLM, and publishes only the public gateway to GitHub', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'ccgc-deploy-test-'));
   try {
     const cli = fakeCli({ associationStates: ['Creating', 'Succeeded'] });
@@ -326,8 +326,7 @@ test('confirmed Terraform deploy stores state in Azure, bootstraps LiteLLM, and 
     assert.equal(bootstraps[0]!.masterKey, masterKey);
     assert.deepEqual(bootstraps[0]!.models, ['claude-sonnet-5.5']);
     const secret = cli.commands.find(entry => entry.args.slice(0, 3).join(' ') === 'secret set LITELLM_MASTER_KEY');
-    assert.equal(secret?.input, masterKey);
-    assert.deepEqual(secret?.args.slice(3), ['--env', 'ccgc-admin', '--repo', 'example/repository']);
+    assert.equal(secret, undefined);
     const variable = cli.commands.find(entry => entry.args.slice(0, 3).join(' ') === 'variable set LITELLM_URL');
     assert.ok(variable?.args.includes('https://litellm.example'));
     assertNoSecretArguments(cli.commands, await secretValues(directory));
