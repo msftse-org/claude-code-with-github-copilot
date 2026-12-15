@@ -6,8 +6,8 @@ personal LiteLLM key and Copilot connection. No shared GitHub credential is used
 
 ## Administrator setup
 
-Run **Actions → CCGC employee access → enroll** with the employee's GitHub
-username. The workflow registers MCP server `ccgc-github-web-search` with alias
+Run `npm run access -- enroll <login>` with the employee's GitHub
+username. The command registers MCP server `ccgc-github-web-search` with alias
 `github`, pointing to `https://api.githubcopilot.com/mcp/readonly`. It restricts
 the GitHub toolset and LiteLLM tool allowlist to `web_search`.
 
@@ -23,7 +23,7 @@ administrator review; other keys gain no MCP access automatically.
 Before distributing an updated installer to existing employees:
 
 1. Register the restricted server using `ensureGitHubMcp` from
-   `scripts/github-mcp.mjs`, or run the employee-access enrollment workflow.
+   `scripts/github-mcp.mjs`, or run `npm run access -- enroll <login>`.
 2. For keys you are retaining, use LiteLLM `/key/update` to add:
    - `/github/mcp`, `/mcp`, and `/mcp/` to `allowed_routes`.
    - `ccgc-github-web-search` to `object_permission.mcp_servers`.

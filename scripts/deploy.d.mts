@@ -10,6 +10,7 @@ export interface DeployOptions {
   location: string;
   nameSeed: string;
   models: string[];
+  codexModels?: string[];
   secretsFile?: string;
   githubRepo?: string;
   stateClientIp?: string;

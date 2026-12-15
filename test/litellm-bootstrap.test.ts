@@ -8,6 +8,7 @@ const litellmUrl = 'https://litellm.example';
 interface Deployment {
   model_name: string;
   litellm_params: Record<string, string>;
+  model_info?: Record<string, unknown>;
 }
 
 function json(value: unknown, status = 200) {
@@ -63,6 +64,27 @@ function fakeLiteLLM({ credential, deployments = [], advertiseFrom = 1 }: {
 }
 
 const noWait = async () => {};
+
+test('Codex is opt-in and adds native Responses without changing existing Claude routes', async () => {
+  const litellm = fakeLiteLLM({ deployments: [copilotRoute('claude-sonnet-5.5')] });
+  const result = await bootstrapLiteLLM({
+    litellmUrl, masterKey, models: ['claude-sonnet-5.5'], codexModels: ['gpt-6.1-sol'],
+    fetcher: litellm.fetcher, sleep: noWait,
+  });
+  assert.deepEqual(result.createdModels, ['gpt-6.1-sol']);
+  assert.deepEqual(litellm.calls.find(call => call.url.pathname === '/model/new')?.body, {
+    model_name: 'gpt-6.1-sol',
+    litellm_params: { model: 'github_copilot/gpt-6.1-sol', litellm_credential_name: 'github-copilot-user' },
+    model_info: { mode: 'responses' },
+  });
+  const bridge = fakeLiteLLM({ deployments: [{
+    ...copilotRoute('gpt-6.1-sol'), model_info: { mode: 'chat' },
+  }] });
+  await assert.rejects(bootstrapLiteLLM({
+    litellmUrl, masterKey, models: ['claude-sonnet-5.5'], codexModels: ['gpt-6.1-sol'],
+    fetcher: bridge.fetcher, sleep: noWait,
+  }), /not routed only/);
+});
 
 test('the provisioned catalog maps Fable as an available per-user Copilot option', async () => {
   const litellm = fakeLiteLLM({});

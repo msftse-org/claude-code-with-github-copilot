@@ -6,6 +6,7 @@ umask 077
 # Empty in the repository; scripts/build-installer.mjs builds each deployment's setup file with its LiteLLM URL.
 DEFAULT_GATEWAY=''
 DEFAULT_MODEL='claude-sonnet-5.5'
+CLIENT_NAME='Claude'
 MINIMUM_CLAUDE_VERSION='2.1.296'
 INSTALL_PATH="$HOME/.local/share/ccgc/enterprise/ccgc-enterprise-macos.sh"
 PROFILE_PATH="$HOME/.local/share/ccgc/enterprise/profile.json"
@@ -561,6 +562,13 @@ require_direct_profile() {
     fail 'this enrollment is no longer supported; ask Enterprise IT for a new personal LiteLLM key and run enroll again'
 }
 
+approved_model() {
+  [[ "$1" =~ ^claude-[a-z0-9.-]+$ ]]
+}
+
+verify_client_key() { :; }
+verify_client_route() { :; }
+
 direct_profile_key() {
   local key_id
   local user_id
@@ -601,10 +609,10 @@ prepare_litellm_profile() {
   [[ "$credential" =~ ^[A-Za-z0-9._-]{1,128}$ ]] ||
     fail 'gateway returned an invalid Copilot credential name'
   while model="$(json_raw "$enrollment" "models.$index" 2>/dev/null)"; do
-    [[ "$model" =~ ^claude-[a-z0-9.-]+$ ]] || fail 'gateway returned an invalid model'
+    approved_model "$model" || fail 'gateway returned an invalid model'
     index=$(( index + 1 ))
   done
-  [ "$index" -gt 0 ] || fail 'gateway returned no approved Claude models'
+  [ "$index" -gt 0 ] || fail "gateway returned no approved $CLIENT_NAME models"
   require_unexpired "$(json_raw "$enrollment" apiKeyExpiresAt 2>/dev/null || true)" \
     'the enrolled LiteLLM key has expired; ask your administrator for a new key and rerun setup'
 
@@ -643,6 +651,7 @@ verify_litellm_profile() {
   validate_github_login "$login"
   credential="$(json_value "$expected" copilotCredentialName)"
   request_personal_key_info "$gateway" "$api_key" "$tmp_dir/key-info.json"
+  verify_client_key "$tmp_dir/key-info.json"
   request_json GET "$gateway/user/info" "$api_key" '' "$tmp_dir/info.json"
   [ "$(json_value "$tmp_dir/key-info.json" info.user_id)" = "$user_id" ] &&
     [ "$(json_value "$tmp_dir/info.json" user_info.user_id)" = "$user_id" ] ||
@@ -671,7 +680,7 @@ verify_litellm_profile() {
   while json_array "$tmp_dir/models.json" "data.$index" >/dev/null 2>&1; do
     model="$(json_value "$tmp_dir/models.json" "data.$index.id")"
     index=$(( index + 1 ))
-    [[ "$model" =~ ^claude-[a-z0-9.-]+$ ]] || continue
+    approved_model "$model" || continue
     case "$seen" in *"|$model|"*) continue ;; esac
     route_index=0
     matches=0
@@ -680,18 +689,19 @@ verify_litellm_profile() {
       if [ "$route" = "$model" ]; then
         [ "$(json_value "$tmp_dir/routes.json" "data.$route_index.litellm_params.model")" = "github_copilot/$model" ] &&
           [ "$(json_value "$tmp_dir/routes.json" "data.$route_index.litellm_params.litellm_credential_name")" = "$credential" ] ||
-          fail 'a Claude model has a conflicting provider or GitHub credential route'
+          fail "a $CLIENT_NAME model has a conflicting provider or GitHub credential route"
+        verify_client_route "$tmp_dir/routes.json" "$route_index"
         matches=$(( matches + 1 ))
       fi
       route_index=$(( route_index + 1 ))
     done
-    [ "$matches" -gt 0 ] || fail 'a Claude model has no approved per-user GitHub Copilot route'
+    [ "$matches" -gt 0 ] || fail "a $CLIENT_NAME model has no approved per-user GitHub Copilot route"
     /usr/bin/plutil -insert "models.$count" -string "$model" "$output"
     if [ "$model" = "$DEFAULT_MODEL" ]; then default_index="$count"; fi
     seen="${seen}${model}|"
     count=$(( count + 1 ))
   done
-  [ "$count" -gt 0 ] || fail 'this personal key has no approved Claude models'
+  [ "$count" -gt 0 ] || fail "this personal key has no approved $CLIENT_NAME models"
   [ -n "$default_index" ] ||
     fail "required default model $DEFAULT_MODEL is unavailable to this key; ask IT to enable its approved per-user Copilot route"
   # Discovery order is not a default-model policy. Desktop uses the first entry.
@@ -1258,6 +1268,7 @@ enroll() {
 
   verify_gateway_health "$gateway" "$tmp_dir/health.json"
   request_personal_key_info "$gateway" "$api_key" "$tmp_dir/key-info.json"
+  verify_client_key "$tmp_dir/key-info.json"
   request_json GET "$gateway/user/info" "$api_key" '' "$tmp_dir/info.json"
   user_id="$(json_value "$tmp_dir/key-info.json" info.user_id | lowercase)"
   [[ "$user_id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
@@ -1277,13 +1288,13 @@ enroll() {
   request_json GET "$gateway/v1/models" "$api_key" '' "$tmp_dir/models.json"
   while model="$(json_raw "$tmp_dir/models.json" "data.$index.id" 2>/dev/null)"; do
     index=$(( index + 1 ))
-    [[ "$model" =~ ^claude-[a-z0-9.-]+$ ]] || continue
+    approved_model "$model" || continue
     case "$seen" in *"|$model|"*) continue ;; esac
     seen="${seen}${model}|"
     [ "$models_json" = '[' ] || models_json="${models_json},"
     models_json="${models_json}\"${model}\""
   done
-  [ "$models_json" != '[' ] || fail 'LiteLLM has no approved Claude models available to this key'
+  [ "$models_json" != '[' ] || fail "LiteLLM has no approved $CLIENT_NAME models available to this key"
   models_json="${models_json}]"
 
   ensure_github_cli_login "$expected_login"
@@ -1384,9 +1395,14 @@ enroll() {
   keychain_set "$service" "$api_key"
   if ! install_enrollment_files "$tmp_dir"; then
     [ "$previous_key" = "$api_key" ] || keychain_delete "$service"
-    fail 'could not install the enterprise profile and Claude settings'
+    fail "could not install the enterprise profile and $CLIENT_NAME settings"
   fi
 
+  report_enrollment "$login" "$expiry"
+}
+
+report_enrollment() {
+  local login="$1" expiry="$2" model_count
   model_count="$(json_array "$PROFILE_PATH" models | /usr/bin/grep -o '"claude-[^"]*"' | /usr/bin/wc -l | /usr/bin/tr -d ' ')"
   printf 'Enrollment complete for GitHub account %s.\n' "$login"
   printf 'Configured %s approved model(s). The employee key expires at %s.\n' \
@@ -1683,10 +1699,30 @@ ensure_github_cli_login() {
   github_cli_token "$1" >/dev/null
 }
 
-mcp_headers() {
+mcp_headers() (
   local gateway
   local key
   local github_token
+  local expected_gateway="${1-}"
+  local expected_user_id="${2-}"
+  local expected_github_login="${3-}"
+  local profile_snapshot=''
+  if [ -n "$expected_gateway" ] || [ -n "$expected_user_id" ] || [ -n "$expected_github_login" ]; then
+    [ -n "$expected_gateway" ] && [ -n "$expected_user_id" ] && [ -n "$expected_github_login" ] ||
+      fail 'Codex MCP credentials require the original gateway and employee identity'
+    require_private_file "$PROFILE_PATH" 'enterprise profile'
+    profile_snapshot="$(/usr/bin/mktemp "${TMPDIR:-/tmp}/ccgc-mcp-profile.XXXXXX")" ||
+      fail 'could not create a private MCP profile snapshot'
+    trap '/bin/rm -f "$profile_snapshot"' EXIT
+    /bin/cp "$PROFILE_PATH" "$profile_snapshot" || fail 'could not snapshot the MCP profile'
+    PROFILE_PATH="$profile_snapshot"
+    require_private_file "$PROFILE_PATH" 'enterprise profile snapshot'
+    [ "$(json_value "$PROFILE_PATH" gateway)" = "$expected_gateway" ] &&
+      [ "$(json_value "$PROFILE_PATH" liteLLMUserId)" = "$expected_user_id" ] &&
+      [ "$(printf '%s' "$(json_value "$PROFILE_PATH" githubLogin)" | lowercase)" = \
+        "$(printf '%s' "$expected_github_login" | lowercase)" ] ||
+      fail 'Codex MCP session targets a different gateway or employee; restart Codex after configure'
+  fi
   require_private_file "$PROFILE_PATH" 'enterprise profile'
   require_direct_profile
   [ "$(json_raw "$PROFILE_PATH" githubMcpEnabled 2>/dev/null || true)" = true ] ||
@@ -1697,10 +1733,10 @@ mcp_headers() {
   [ "${CLAUDE_CODE_MCP_SERVER_URL-}" = "$gateway/github/mcp" ] ||
     fail 'MCP credential helper must be used only with the enrolled gateway GitHub endpoint'
   [ "${CLAUDE_CODE_MCP_SERVER_NAME-}" = github ] || fail 'unexpected MCP server name'
-  key="$(token)"
+  if [ -n "$profile_snapshot" ]; then key="$(direct_profile_key)"; else key="$(token)"; fi
   github_token="$(github_cli_token "$(json_value "$PROFILE_PATH" githubLogin)")"
   printf '{"x-litellm-api-key":"Bearer %s","x-mcp-github-authorization":"Bearer %s"}\n' "$key" "$github_token"
-}
+)
 
 append_permission() {
   local file="$1" path="$2" rule="$3" index=0 existing

@@ -3,23 +3,27 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { DEFAULT_INSTALLER, describeInstaller, installerGateway, readDeployedGateway, writeInstaller } from './build-installer.mjs';
+import { DEFAULT_INSTALLER, DEFAULT_CODEX_INSTALLER, describeInstaller, installerGateway, readDeployedGateway, writeInstaller } from './build-installer.mjs';
 import { manageEmployeeAccess } from './enterprise-actions-access.mjs';
+import { isCodexModel } from './litellm-bootstrap.mjs';
 
 const SUBSCRIPTION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const DEFAULT_CONFIG_ROOT = join(homedir(), '.config', 'ccgc');
 
-export const USAGE = `Usage: npm run access -- <enroll|revoke> <github-login> [options]
+export const USAGE = `Usage: npm run access -- <enroll|revoke-client|revoke> <github-login> [options]
 
-Enrolls or revokes an employee from your computer, like the CCGC employee
-access workflow but without GitHub Actions. Reads the LiteLLM master key from
+Enrolls or revokes an employee from your computer. Reads the LiteLLM master key from
 the private secrets file that deploy.mjs wrote, and the gateway from the
 ccgc-admin LITELLM_URL variable. Enroll prints the employee's 90-day key and
 writes the employee setup file; revoke deletes the employee's LiteLLM user,
 keys, and Copilot connection.
+revoke-client deletes only keys for the selected application, retaining the
+other application and shared Copilot connection. revoke always offboards both.
 
 Options:
+  --client <name>        claude-code (default) or codex
+  --model <id>           Default model in the Codex setup file (default: gpt-6.1-sol)
   --prefix <name>        Deployment prefix (default: ccgc-pilot)
   --subscription <id>    Azure subscription ID; reads ~/.config/ccgc/<subscription>/<prefix>.json
                          (default: the only subscription with a secrets file for the prefix)
@@ -40,6 +44,8 @@ export function parseOptions(argv) {
     allowPositionals: true,
     options: {
       prefix: { type: 'string', default: 'ccgc-pilot' },
+      client: { type: 'string', default: 'claude-code' },
+      model: { type: 'string' },
       subscription: { type: 'string' },
       'secrets-file': { type: 'string' },
       gateway: { type: 'string' },
@@ -50,7 +56,11 @@ export function parseOptions(argv) {
   });
   if (values.help) return { help: true };
   const [action, githubLogin, ...extra] = positionals;
-  if (action !== 'enroll' && action !== 'revoke') fail(`Choose enroll or revoke.\n\n${USAGE}`);
+  if (!['enroll', 'revoke-client', 'revoke'].includes(action)) fail(`Choose enroll, revoke-client, or revoke.\n\n${USAGE}`);
+  if (!['claude-code', 'codex'].includes(values.client)) fail('--client must be claude-code or codex.');
+  if (values.model !== undefined && (values.client !== 'codex' || !isCodexModel(values.model))) {
+    fail('--model is only supported for Codex and requires a gpt- model ID.');
+  }
   if (githubLogin === undefined || extra.length > 0) fail(`Pass exactly one GitHub username.\n\n${USAGE}`);
   if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(githubLogin)) {
     fail(`${githubLogin} is not a valid GitHub username.`);
@@ -69,13 +79,15 @@ export function parseOptions(argv) {
   }
   return {
     action,
+    client: values.client,
+    model: values.model,
     githubLogin,
     prefix: values.prefix,
     subscription: subscription?.toLowerCase(),
     secretsFile: values['secrets-file'] === undefined ? undefined : resolve(values['secrets-file']),
     gateway: values.gateway === undefined ? undefined : installerGateway(values.gateway),
     githubRepo,
-    installerFile: resolve(values.installer ?? DEFAULT_INSTALLER),
+    installerFile: resolve(values.installer ?? (values.client === 'codex' ? DEFAULT_CODEX_INSTALLER : DEFAULT_INSTALLER)),
   };
 }
 
@@ -141,10 +153,11 @@ export async function runAccess(options, { fetcher = fetch, run, configRoot } = 
   const gateway = options.gateway ?? await readDeployedGateway(options.githubRepo, run);
   // Build the setup file before issuing a key so a failed build leaves LiteLLM unchanged.
   const installer = options.action === 'enroll'
-    ? await writeInstaller({ gateway, output: options.installerFile })
+    ? await writeInstaller({ gateway, output: options.installerFile, client: options.client, model: options.model })
     : undefined;
   const result = await manageEmployeeAccess({
     action: options.action,
+    client: options.client,
     githubLogin: options.githubLogin,
     litellmUrl: gateway,
     masterKey,
@@ -154,10 +167,13 @@ export async function runAccess(options, { fetcher = fetch, run, configRoot } = 
 }
 
 export function describeAccess({ installer, result }) {
+  if (result.action === 'revoke-client') {
+    return `Revoked ${result.deletedKeys} ${result.client} key(s) for ${result.githubLogin}. Other application keys and the Copilot connection are unchanged.`;
+  }
   if (result.action === 'revoke') {
     return result.deleted > 0
       ? `Revoked ${result.githubLogin}: deleted their LiteLLM user, keys, and Copilot connection. `
-        + 'Claude Code stops working on its next request.'
+        + 'Claude Code and Codex stop working on their next request.'
       : `${result.githubLogin} has no LiteLLM user; nothing to revoke.`;
   }
   return [

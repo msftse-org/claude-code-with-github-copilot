@@ -6,7 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { bootstrapLiteLLM, DEFAULT_MODELS, litellmOrigin, parsePromptStorage, validateModels } from './litellm-bootstrap.mjs';
+import { bootstrapLiteLLM, DEFAULT_MODELS, litellmOrigin, parsePromptStorage, validateModels, validateCodexModels } from './litellm-bootstrap.mjs';
 import { DEFAULT_INSTALLER, describeInstaller, writeInstaller } from './build-installer.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -27,8 +27,8 @@ export const USAGE = `Usage: node scripts/deploy.mjs --subscription <id> [option
 
 Without --confirm-deploy, previews the Azure changes (terraform plan, or what-if
 with --engine bicep) and changes nothing in the solution. With --confirm-deploy,
-deploys LiteLLM, registers the GitHub Copilot models, stores LITELLM_URL and
-LITELLM_MASTER_KEY in the ccgc-admin GitHub environment, and writes the employee
+deploys LiteLLM, registers the GitHub Copilot models, stores only the public
+LITELLM_URL in the ccgc-admin GitHub environment, and writes the employee
 setup file with the LiteLLM URL built in. Re-running is safe; it
 reuses the private secrets file and, with Terraform, the state in resource group
 rg-<prefix>-tfstate. That state is reachable only through a network security
@@ -42,6 +42,7 @@ Options:
   --location <region>    Azure region (default: swedencentral)
   --name-seed <seed>     Seed for globally unique names (default: litellm2)
   --models <list>        Comma-separated model IDs (default: ${DEFAULT_MODELS.join(',')})
+  --codex-models <list>  Opt-in Copilot GPT models for native Responses (default: none; Claude is unchanged)
   --secrets-file <path>  Private secrets file (default: ~/.config/ccgc/<subscription>/<prefix>.json)
   --github-repo <o/r>    Repository with the ccgc-admin environment (default: this checkout's repository)
   --state-client-ip <ip> Public IPv4 address Azure sees for this machine (default: detected with ${CLIENT_IP_SERVICE})
@@ -68,6 +69,7 @@ export function parseOptions(argv) {
       location: { type: 'string', default: 'swedencentral' },
       'name-seed': { type: 'string', default: 'litellm2' },
       models: { type: 'string' },
+      'codex-models': { type: 'string' },
       'secrets-file': { type: 'string' },
       'github-repo': { type: 'string' },
       'state-client-ip': { type: 'string' },
@@ -100,6 +102,7 @@ export function parseOptions(argv) {
     location: values.location,
     nameSeed: values['name-seed'],
     models: validateModels(values.models === undefined ? [...DEFAULT_MODELS] : values.models.split(',').map(model => model.trim())),
+    codexModels: validateCodexModels(values['codex-models'] === undefined ? [] : values['codex-models'].split(',').map(model => model.trim())),
     secretsFile: values['secrets-file'] === undefined ? undefined : resolve(values['secrets-file']),
     githubRepo,
     stateClientIp,
@@ -205,7 +208,7 @@ async function waitForReadiness(litellmUrl, { fetcher, sleep, attempts = 120, de
   fail(`LiteLLM did not become ready at ${litellmUrl}/health/readiness.`);
 }
 
-async function configureGitHub(run, repo, litellmUrl, masterKey) {
+async function configureGitHub(run, repo, litellmUrl) {
   const environment = `repos/${repo}/environments/${ADMIN_ENVIRONMENT}`;
   try {
     await run('gh', ['api', environment, '--silent']);
@@ -218,7 +221,6 @@ async function configureGitHub(run, repo, litellmUrl, masterKey) {
       '-f', 'name=main', '-f', 'type=branch']);
   }
   await run('gh', ['variable', 'set', 'LITELLM_URL', '--env', ADMIN_ENVIRONMENT, '--repo', repo, '--body', litellmUrl]);
-  await run('gh', ['secret', 'set', 'LITELLM_MASTER_KEY', '--env', ADMIN_ENVIRONMENT, '--repo', repo], { input: masterKey });
 }
 
 async function deployWithBicep(options, secrets, { run, log }) {
@@ -557,6 +559,7 @@ export async function deploy(options, {
   const readiness = await waitForReadiness(litellmUrl, { fetcher, sleep });
   log(`LiteLLM${readiness.litellm_version ? ` ${readiness.litellm_version}` : ''} is ready and connected to PostgreSQL.`);
   const catalog = await bootstrap({ litellmUrl, masterKey: secrets.litellmMasterKey, models: options.models,
+    codexModels: options.codexModels ?? [],
     storePromptsInSpendLogs: options.storePromptsInSpendLogs, fetcher, sleep });
   if (options.storePromptsInSpendLogs !== undefined) {
     log(`PostgreSQL prompt/response storage ${options.storePromptsInSpendLogs ? 'enabled' : 'disabled'} and configuration read back. Applies to new requests after replica sync.`);
@@ -566,8 +569,8 @@ export async function deploy(options, {
   let repo;
   if (!options.skipGithub) {
     repo = options.githubRepo ?? await run('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']);
-    await configureGitHub(run, repo, litellmUrl, secrets.litellmMasterKey);
-    log(`Configured ${repo} environment ${ADMIN_ENVIRONMENT}: variable LITELLM_URL and secret LITELLM_MASTER_KEY.`);
+    await configureGitHub(run, repo, litellmUrl);
+    log(`Configured ${repo} environment ${ADMIN_ENVIRONMENT}: public variable LITELLM_URL only; no secrets uploaded.`);
   }
   const installer = await writeInstaller({ gateway: litellmUrl, output: options.installerFile });
   log([
@@ -579,7 +582,7 @@ export async function deploy(options, {
     '',
     describeInstaller(installer),
     '',
-    'Next: enroll employees from GitHub Actions > CCGC employee access.',
+    `Next: npm run access -- enroll <github-login> --gateway ${litellmUrl}`,
   ].join('\n'));
   return { deployed: true, resourceGroup, secretsFile, litellmUrl, repo, models: catalog.models, installer };
 }
