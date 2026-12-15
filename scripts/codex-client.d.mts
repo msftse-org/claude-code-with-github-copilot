@@ -33,6 +33,8 @@ export function forwardMcpRequest(request: Record<string, unknown>, options: {
   signal?: AbortSignal; timeoutMs?: number;
 }): Promise<{ message: Record<string, any> | undefined; sessionId?: string }>;
 export function runMcp(profilePath: string, options?: {
+  expectedGateway?: string;
+  expectedUserId?: string;
   input?: NodeJS.ReadableStream;
   output?: NodeJS.WritableStream;
   errorOutput?: NodeJS.WritableStream;

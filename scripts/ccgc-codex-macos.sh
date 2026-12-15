@@ -252,7 +252,7 @@ codex_mcp() {
   NODE_BIN="$(json_value "$PROFILE_PATH" nodePath)"
   [[ "$NODE_BIN" = /* ]] && [ -x "$NODE_BIN" ] || fail 'configured Node.js is unavailable; rerun configure'
   require_private_file "$CLIENT_JS_PATH" 'Codex MCP runtime'
-  exec "$NODE_BIN" "$CLIENT_JS_PATH" mcp "$PROFILE_PATH"
+  exec "$NODE_BIN" "$CLIENT_JS_PATH" mcp "$PROFILE_PATH" "$@"
 }
 
 read_saved_auth_mode() {
@@ -347,7 +347,8 @@ codex_main() {
         codex_token_for "${args[0]}" "${args[1]}"
       else
         assert_codex_target "${args[0]}" "${args[1]}"
-        codex_mcp
+        # The runtime repeats the check against the profile it actually reads.
+        codex_mcp "${args[0]}" "${args[1]}"
       fi
       ;;
     mcp) [ "$argument_count" -eq 0 ] || fail 'mcp takes no options'; codex_mcp ;;

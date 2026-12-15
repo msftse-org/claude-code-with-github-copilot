@@ -413,14 +413,24 @@ async function mcpCredentialHeaders(profile, helper) {
 }
 
 export async function runMcp(profilePath, {
+  expectedGateway,
+  expectedUserId,
   input = process.stdin,
   output = process.stdout,
   errorOutput = process.stderr,
   fetcher = fetch,
   credentialProvider = mcpCredentialHeaders,
 } = {}) {
+  if ((expectedGateway === undefined) !== (expectedUserId === undefined)) {
+    fail('Codex MCP identity binding requires both the gateway and employee ID.');
+  }
   const profile = await jsonFile(profilePath);
   validateProfile(profile);
+  // The launcher validated the configured target earlier; this profile may have been replaced since.
+  if (expectedGateway !== undefined
+    && (profile.gateway !== expectedGateway || profile.liteLLMUserId !== expectedUserId)) {
+    fail('Codex configuration targets a different gateway or employee; start a new session after configure.');
+  }
   const helper = join(dirname(profilePath), 'ccgc-codex-macos.sh');
   if (credentialProvider === mcpCredentialHeaders) await secureFile(helper);
 
@@ -585,7 +595,11 @@ export async function runMcp(profilePath, {
 
 async function main() {
   const [command, path, routesPath, profilePath] = process.argv.slice(2);
-  if (command === 'mcp') return runMcp(path);
+  if (command === 'mcp') {
+    return runMcp(path, routesPath === undefined && profilePath === undefined
+      ? {}
+      : { expectedGateway: routesPath, expectedUserId: profilePath });
+  }
   const value = await jsonFile(path);
   if (command === 'check-response') {
     const text = (value.output ?? []).flatMap(item => item.content ?? [])

@@ -45,7 +45,7 @@ same nine GPT IDs; `gpt-6.1-sol` remains the default.
 | `gpt-5.6-sol-fast` | Not mapped: Codex **0.172.0** has no native metadata for this ID, and setup refuses metadata substitution. |
 | Desktop **26.1120.50957**, embedded CLI **0.171.0-alpha.13.2** | Official signed/notarized app installed. Its embedded engine passed isolated native configuration/catalog checks. **Desktop UI/tool execution remains unverified:** the computer-use service blocked app access, so manual qualification is required. |
 | Claude coexistence | Existing Claude settings, installed helper/profile/desktop-gateway file, and both existing pilot Claude key allowlists were unchanged after Codex enrollment. |
-| Isolation | Synthetic tests cover client-scoped keys, preservation in both enrollment orders, scoped revocation, route rejection, snapshot-bound model credentials during reenrollment, model metadata, config merge, and restricted MCP forwarding. MCP tests cover both handshake phases, failed/missing initialization, concurrent requests, cancellation, and session credential binding. |
+| Isolation | Synthetic tests cover client-scoped keys, preservation in both enrollment orders, scoped revocation, route rejection, snapshot-bound model credentials during reenrollment, model metadata, config merge, and restricted MCP forwarding. MCP tests cover both handshake phases, failed/missing initialization, concurrent requests, cancellation, session credential binding, and rejection of a profile replaced between the launcher check and the runtime read. |
 | ChatGPT workspace sign-in plus a separate gateway key (default) | Codex CLI **0.172.0**: setup's `configure` persisted `requires_openai_auth = true` with the gateway key in `x-litellm-api-key`, `doctor` passed, and a real `codex exec` shell-tool call with an existing ChatGPT sign-in succeeded. Gateway logs showed the restricted MCP handshake and both `/v1/responses` turns (HTTP 200); LiteLLM console logs for the test contained no bearer tokens. Desktop, mobile remote, Chrome, and Computer Use remain unverified. |
 
 CLI evidence is not Desktop evidence. Native web search, cloud tasks,
@@ -76,7 +76,11 @@ Both authentication modes use `token-for`, which validates the configured
 gateway and employee against one private profile snapshot and uses that same
 snapshot for Keychain selection. Reenrollment cannot change the identity
 mid-read; a later invocation can pick up a renewed key for the same identity.
-The MCP bridge waits for successful `initialize` and
+The MCP bridge (`mcp-for`) is bound the same way: the launcher checks the
+configured gateway and employee, and the Node runtime repeats that check against
+the profile it actually reads before obtaining any credential or forwarding a
+request. A profile replaced by reenrollment in between is rejected; start a new
+session after `configure`. The bridge waits for successful `initialize` and
 `notifications/initialized` forwarding before dispatching tool requests
 concurrently. Failed or missing handshake phases block tool requests.
 

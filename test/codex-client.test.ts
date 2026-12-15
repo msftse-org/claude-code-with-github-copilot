@@ -380,6 +380,82 @@ test('MCP cancellation reaches the gateway before aborting the outstanding reque
   }
 });
 
+test('MCP validates its initial profile against the configured gateway and employee before any credential or request', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'ccgc-codex-mcp-target-'));
+  try {
+    const profilePath = join(home, 'profile.json');
+    const expected = { expectedGateway: profile.gateway, expectedUserId: profile.liteLLMUserId };
+    const run = async (replacement: Partial<CodexProfile>, options: Record<string, string | undefined>) => {
+      await writeFile(profilePath, JSON.stringify({ ...profile, ...replacement }), { mode: 0o600 });
+      const output = captureMcpOutput();
+      let credentialCalls = 0;
+      let requests = 0;
+      const attempt = runMcp(profilePath, {
+        ...options,
+        input: Readable.from([`${JSON.stringify(mcpInitialize(1))}\n`]),
+        output: output.stream,
+        credentialProvider: async () => {
+          credentialCalls++;
+          return { 'x-litellm-api-key': 'Bearer synthetic-key', 'x-mcp-github-authorization': 'Bearer synthetic-github' };
+        },
+        fetcher: async (_url, init) => {
+          requests++;
+          return mcpInitializeResponse(JSON.parse(String(init?.body)).id);
+        },
+      });
+      return { attempt, output, calls: () => ({ credentialCalls, requests }) };
+    };
+
+    for (const replacement of [{ gateway: 'https://other.example' }, { liteLLMUserId: '22345678-1234-4234-8234-123456789012' }]) {
+      const result = await run(replacement, expected);
+      await assert.rejects(result.attempt, /different gateway or employee/);
+      assert.deepEqual(result.calls(), { credentialCalls: 0, requests: 0 });
+      assert.equal(result.output.text(), '');
+    }
+    await assert.rejects((await run({}, { expectedGateway: profile.gateway })).attempt, /both the gateway and employee/);
+    await assert.rejects((await run({}, { expectedUserId: profile.liteLLMUserId })).attempt, /both the gateway and employee/);
+
+    const matching = await run({}, expected);
+    await matching.attempt;
+    assert.deepEqual(matching.calls(), { credentialCalls: 1, requests: 1 });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('mcp-for rejects a profile replaced after the shell check and before the Node runtime reads it', {
+  skip: process.platform !== 'darwin',
+}, async () => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'ccgc-codex-mcp-race-')));
+  try {
+    const directory = join(home, '.local/share/ccgc/codex');
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const output = join(home, 'setup.command');
+    await writeInstaller({ gateway: profile.gateway, client: 'codex', output });
+    // The configured node runs between the shell's identity check and the runtime's first profile read.
+    const swappingNode = join(home, 'swapping-node');
+    await writeFile(swappingNode, '#!/bin/bash\n/bin/mv "$REPLACEMENT_PROFILE" "$ACTIVE_PROFILE"\nexec "$REAL_NODE" "$@"\n', { mode: 0o700 });
+    const profilePath = join(directory, 'profile.json');
+    const replacementPath = join(home, 'replacement.json');
+    const direct = { authMethod: 'litellmKey', inferenceAuthentication: 'directKey' };
+    await writeFile(join(directory, 'codex-client.mjs'), await readFile(new URL('../scripts/codex-client.mjs', import.meta.url)), { mode: 0o600 });
+    await writeFile(join(directory, 'ccgc-codex-macos.sh'), await readFile(output), { mode: 0o600 });
+    const invoke = () => execFileSync('/bin/bash', [output, 'mcp-for', profile.gateway, profile.liteLLMUserId], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, HOME: home, REPLACEMENT_PROFILE: replacementPath, ACTIVE_PROFILE: profilePath, REAL_NODE: process.execPath },
+    });
+    for (const change of [{ gateway: 'https://other.example' }, { liteLLMUserId: '22345678-1234-4234-8234-123456789012' }]) {
+      const replacement = { ...profile, ...direct, nodePath: swappingNode, ...change };
+      await writeFile(profilePath, JSON.stringify({ ...profile, ...direct, nodePath: swappingNode }), { mode: 0o600 });
+      await writeFile(replacementPath, JSON.stringify(replacement), { mode: 0o600 });
+      assert.throws(invoke, /different gateway or employee/);
+      assert.deepEqual(JSON.parse(await readFile(profilePath, 'utf8')), replacement);
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('Codex setup bundles dependency-free helpers into one script and retains a distinct profile', async () => {
   const home = await mkdtemp(join(tmpdir(), 'ccgc-codex-bundle-'));
   try {
