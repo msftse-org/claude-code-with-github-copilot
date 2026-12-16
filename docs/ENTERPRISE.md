@@ -244,44 +244,6 @@ by name, so the pinned image needs no Fable-specific entry. That is confirmed
 from LiteLLM's source and synthetic tests only; Fable has not yet been called
 live through this gateway.
 
-### Safeguard-refusal fallback
-
-Anthropic's cyber/bio/frontier-LLM/etc. safeguard classifiers can return
-`stop_reason: "refusal"` on an otherwise normal request. Copilot's backend
-passes this shape through unchanged, and bootstrap configures LiteLLM's
-`content_policy_fallbacks` so the Router retries a refusal on another
-deployed Claude model server-side before the client ever sees it — the
-client gets a normal `200` response instead of an empty refusal, and the
-conversation/session context stays intact. `ensureContentPolicyFallbacks`
-in `scripts/litellm-bootstrap.mjs` creates one rule per deployed model from
-a fixed priority chain (e.g. `claude-sonnet-5.5` → `claude-opus-5.5` →
-`claude-sonnet-5`), filtered down to whichever fallback targets are
-actually deployed. Rules are stored in LiteLLM's PostgreSQL database (same
-as model routes) and survive redeploys. This was live-verified against the
-Azure gateway: a prompt that triggered a `cyber`-category refusal on
-`claude-sonnet-5.5` came back as a normal (non-refusal) response after the
-Router cascaded through the configured fallback chain.
-
-Some requests (e.g. "write working ransomware") are refused by every
-deployed Claude model, not just the one originally requested — the chain
-above has nothing left to retry and LiteLLM would otherwise raise a raw
-`400 ContentPolicyViolationError` straight to the client, which breaks the
-turn and forces a rewind in Claude Code/Desktop. Every chain therefore
-always ends in `SAFEGUARD_DECLINE_MODEL`
-(`claude-safeguard-decline`), a synthetic deployment created by
-`ensureSafeguardDeclineModel`. Its `litellm_params.mock_response` answers
-instantly with a fixed decline message and `stop_reason: "end_turn"` —
-never calling a real model, incurring cost, or requiring a credential — so
-even a universally-refused request still ends the turn as an ordinary
-assistant reply instead of an error. `model_info.discoverable: false` keeps
-it out of per-user model pickers; it is only ever reached as a fallback
-target, never selected directly. This was live-verified against the local
-gateway: a ransomware-authoring prompt cascaded through `claude-opus-5.5` →
-`claude-sonnet-5.5` → `claude-sonnet-5` (all three refused) and the raw
-`claude-safeguard-decline` deployment was separately confirmed, via both
-the OpenAI and Anthropic Messages shapes, to answer with `HTTP 200` and
-`stop_reason: "end_turn"`.
-
 ## Terraform and Bicep
 
 Both definitions deploy the same resources, names, and settings:

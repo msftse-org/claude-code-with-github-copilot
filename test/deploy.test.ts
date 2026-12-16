@@ -277,10 +277,7 @@ test('confirmed Terraform deploy stores state in Azure, bootstraps LiteLLM, and 
         : JSON.stringify({ db: 'connected', litellm_version: '1.113.5' })),
       bootstrap: async input => {
         bootstraps.push(input);
-        return {
-          createdCredential: true, createdModels: ['claude-sonnet-5.5'], models: ['claude-sonnet-5.5'],
-          contentPolicyFallbacks: [], createdSafeguardDeclineModel: false,
-        };
+        return { createdCredential: true, createdModels: ['claude-sonnet-5.5'], models: ['claude-sonnet-5.5'] };
       },
     });
     const masterKey = JSON.parse(await readFile(join(directory, 'secrets.json'), 'utf8')).litellmMasterKey as string;
@@ -356,9 +353,7 @@ async function confirmedDeploy(directory: string, cli: ReturnType<typeof fakeCli
     log: () => {},
     sleep: async () => {},
     fetcher: async input => new Response(String(input) === 'https://api.ipify.org' ? '198.51.100.20\n' : JSON.stringify({ db: 'connected' })),
-    bootstrap: async () => ({
-      createdCredential: false, createdModels: [], models: [], contentPolicyFallbacks: [], createdSafeguardDeclineModel: false,
-    }),
+    bootstrap: async () => ({ createdCredential: false, createdModels: [], models: [] }),
   });
 }
 

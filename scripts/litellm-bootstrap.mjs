@@ -13,31 +13,6 @@ const MODEL_PATTERN = /^claude-[a-z0-9.-]{1,64}$/;
 export const DEFAULT_CODEX_MODEL = 'gpt-6.1-sol';
 const CODEX_MODEL_PATTERN = /^gpt-[a-z0-9][a-z0-9.-]{1,63}$/;
 
-// Anthropic safeguard classifiers can refuse a Claude request (stop_reason: "refusal")
-// instead of erroring: https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback.
-// LiteLLM's content_policy fallback retries a refused request on another deployment server-side,
-// so the client never sees the refusal and the conversation's context is never broken.
-// Order is priority: each model falls back to a comparable-or-stronger model first.
-export const CONTENT_POLICY_FALLBACKS = Object.freeze({
-  'claude-opus-5.5': Object.freeze(['claude-sonnet-5.5', 'claude-sonnet-5']),
-  'claude-sonnet-5.5': Object.freeze(['claude-opus-5.5', 'claude-sonnet-5']),
-  'claude-sonnet-5': Object.freeze(['claude-sonnet-5.5', 'claude-haiku-5.5']),
-  'claude-haiku-5.5': Object.freeze(['claude-haiku-4.5', 'claude-sonnet-5']),
-  'claude-haiku-4.5': Object.freeze(['claude-haiku-5.5']),
-  'claude-fable-5.2': Object.freeze(['claude-sonnet-5.5', 'claude-sonnet-5']),
-});
-
-// Terminal link appended to every configured fallback chain below. When a refused request has
-// also been refused by every deployed sibling Claude model, there is nothing left to retry: this
-// synthetic, no-cost deployment is the last resort so the client still receives an ordinary
-// assistant reply (HTTP 200, stop_reason "end_turn") instead of a raw 400 that breaks the turn
-// and forces the user to rewind. `discoverable: false` keeps it out of per-user model pickers;
-// its `mock_response` litellm_param answers instantly without ever calling a real model, so it
-// cannot itself produce unsafe content or incur cost.
-export const SAFEGUARD_DECLINE_MODEL = 'claude-safeguard-decline';
-export const SAFEGUARD_DECLINE_MESSAGE = "I can't safely complete that request, and neither could "
-  + 'any of the other models I checked with. Let\u2019s continue with something else.';
-
 export function isCodexModel(model) {
   return typeof model === 'string' && CODEX_MODEL_PATTERN.test(model);
 }
@@ -181,58 +156,6 @@ async function ensureModels(call, models) {
   return created;
 }
 
-// Creates (or validates) the synthetic terminal deployment described above SAFEGUARD_DECLINE_MODEL.
-// Idempotent: a pre-existing deployment is checked against the expected mock_response rather than
-// recreated, so re-running bootstrap never duplicates or drifts it.
-async function ensureSafeguardDeclineModel(call) {
-  // LiteLLM answers /model/info with HTTP 500 until its first model exists.
-  const listed = await call('/v1/models');
-  const info = Array.isArray(listed.data) && listed.data.length ? await call('/model/info') : { data: [] };
-  const deployments = Array.isArray(info.data) ? info.data : [];
-  const existing = deployments.find(deployment => deployment?.model_name === SAFEGUARD_DECLINE_MODEL);
-  if (existing) {
-    if (existing.litellm_params?.mock_response !== SAFEGUARD_DECLINE_MESSAGE) {
-      fail(`LiteLLM model ${SAFEGUARD_DECLINE_MODEL} exists but is not the expected mock decline deployment.`);
-    }
-    return false;
-  }
-  await call('/model/new', {
-    method: 'POST',
-    body: {
-      model_name: SAFEGUARD_DECLINE_MODEL,
-      litellm_params: {
-        // A generic provider name: mock_response below short-circuits before any provider is
-        // ever called, so this key is never sent anywhere and no real credential is required.
-        model: `openai/${SAFEGUARD_DECLINE_MODEL}`,
-        api_key: 'sk-unused-mock-response-only',
-        mock_response: SAFEGUARD_DECLINE_MESSAGE,
-      },
-      model_info: { discoverable: false },
-    },
-  });
-  return true;
-}
-
-// Configures each deployed Claude model to retry, server-side, on another deployed Claude
-// model when Anthropic's safeguard classifier refuses a request, and ultimately on the
-// SAFEGUARD_DECLINE_MODEL mock deployment if every deployed sibling also refuses. Idempotent:
-// POST /fallback creates or replaces the rule.
-async function ensureContentPolicyFallbacks(call, models) {
-  const deployed = new Set(models);
-  const configured = [];
-  for (const model of models) {
-    const chain = CONTENT_POLICY_FALLBACKS[model];
-    if (!chain) continue;
-    const fallbackModels = [...chain.filter(candidate => deployed.has(candidate)), SAFEGUARD_DECLINE_MODEL];
-    await call('/fallback', {
-      method: 'POST',
-      body: { model, fallback_models: fallbackModels, fallback_type: 'content_policy' },
-    });
-    configured.push(model);
-  }
-  return configured;
-}
-
 // Models are stored in PostgreSQL; other replicas load them on their next database sync.
 async function waitForModels(call, models, { attempts, delayMs, sleep }) {
   let missing = models;
@@ -313,20 +236,11 @@ export async function bootstrapLiteLLM({
   const createdCredential = await ensureCredential(call);
   const createdModels = await ensureModels(call, approved);
   await waitForModels(call, approved, { attempts, delayMs, sleep });
-  const needsSafeguardDecline = approved.some(model => CONTENT_POLICY_FALLBACKS[model]);
-  let createdSafeguardDeclineModel = false;
-  if (needsSafeguardDecline) {
-    createdSafeguardDeclineModel = await ensureSafeguardDeclineModel(call);
-    await waitForModels(call, [SAFEGUARD_DECLINE_MODEL], { attempts, delayMs, sleep });
-  }
-  const contentPolicyFallbacks = await ensureContentPolicyFallbacks(call, approved);
   // Omission preserves existing UI/DB policy; a fresh gateway defaults to off.
   if (storePromptsInSpendLogs !== undefined) {
     await configurePromptStorage({
       litellmUrl: origin, masterKey, enabled: storePromptsInSpendLogs, fetcher, sleep, attempts, delayMs,
     });
   }
-  return {
-    createdCredential, createdModels, models: approved, contentPolicyFallbacks, createdSafeguardDeclineModel,
-  };
+  return { createdCredential, createdModels, models: approved };
 }

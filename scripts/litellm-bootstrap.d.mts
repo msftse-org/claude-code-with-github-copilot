@@ -1,9 +1,6 @@
 export const CREDENTIAL_NAME: 'github-copilot-user';
 export const DEFAULT_MODELS: readonly string[];
 export const DEFAULT_CODEX_MODEL: 'gpt-6.1-sol';
-export const CONTENT_POLICY_FALLBACKS: Readonly<Record<string, readonly string[]>>;
-export const SAFEGUARD_DECLINE_MODEL: 'claude-safeguard-decline';
-export const SAFEGUARD_DECLINE_MESSAGE: string;
 export function isCodexModel(model: unknown): model is string;
 export function validateCodexModels(models: readonly string[]): string[];
 
@@ -36,8 +33,6 @@ export interface BootstrapResult {
   createdCredential: boolean;
   createdModels: string[];
   models: string[];
-  contentPolicyFallbacks: string[];
-  createdSafeguardDeclineModel: boolean;
 }
 
 export function bootstrapLiteLLM(options: BootstrapOptions): Promise<BootstrapResult>;
