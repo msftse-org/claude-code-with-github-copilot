@@ -312,6 +312,32 @@ current script. Enrolled Macs keep the gateway they enrolled with. If the
 LiteLLM URL changes, issue new keys and have employees enroll again with the
 rebuilt file.
 
+## Automatic re-login on Anthropic safeguard refusals
+
+`enroll`/`setup` and `configure` install a Claude Code
+[`StopFailure` hook](https://code.claude.com/docs/en/hooks) into
+`~/.claude/settings.json`, matched on the `invalid_request` error category.
+When a turn ends in that error, Claude Code runs
+`bash "<installed-script>" stopfailure-hook`, passing hook details on
+stdin. The hook inspects `last_assistant_message`/`error_details` for
+Anthropic's safeguard-refusal/content-policy wording; everything else is
+ignored. On a match it runs `configure` in the background (re-authenticating
+GitHub CLI only if the existing session is no longer valid, then refreshing
+the LiteLLM virtual key) and logs to
+`~/.local/share/ccgc/enterprise/stopfailure-relogin.log`. It never retries
+the failed turn — the employee still sees the original error and must resend
+their message once re-authenticated.
+
+This is entirely client-side: no proxy or gateway change, and no server-side
+retry/fallback logic (the previous content-policy fallback approach was
+rolled back after hitting an upstream LiteLLM streaming bug). The hook merge
+is additive and idempotent — any other hooks the employee has configured,
+including other `StopFailure` matchers, are preserved untouched, and
+re-running `configure` never duplicates the entry. The hook only fires for
+Claude Code sessions (terminal, IDE, or the Claude Code Desktop app); it does
+not help errors from Anthropic's separate, non-Claude-Code Desktop chat app,
+since that app does not run Claude Code hooks.
+
 ## Enroll and revoke employees
 
 Every enrollment includes GitHub MCP web search. See [MCP setup and existing-key
