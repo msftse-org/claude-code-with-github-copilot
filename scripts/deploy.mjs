@@ -566,7 +566,8 @@ export async function deploy(options, {
   }
   log(`Credential github-copilot-user ${catalog.createdCredential ? 'created' : 'verified'}; models: ${catalog.models.join(', ')}.`);
   if (catalog.contentPolicyFallbacks?.length) {
-    log(`Safeguard-refusal fallback configured for: ${catalog.contentPolicyFallbacks.join(', ')}.`);
+    log(`Safeguard-refusal fallback configured for: ${catalog.contentPolicyFallbacks.join(', ')} `
+      + `(terminal decline model ${catalog.createdSafeguardDeclineModel ? 'created' : 'verified'}).`);
   }
 
   let repo;

@@ -256,12 +256,31 @@ conversation/session context stays intact. `ensureContentPolicyFallbacks`
 in `scripts/litellm-bootstrap.mjs` creates one rule per deployed model from
 a fixed priority chain (e.g. `claude-sonnet-5.5` → `claude-opus-5.5` →
 `claude-sonnet-5`), filtered down to whichever fallback targets are
-actually deployed; a model with no deployed fallback target is left
-unconfigured. Rules are stored in LiteLLM's PostgreSQL database (same as
-model routes) and survive redeploys. This was live-verified against the
+actually deployed. Rules are stored in LiteLLM's PostgreSQL database (same
+as model routes) and survive redeploys. This was live-verified against the
 Azure gateway: a prompt that triggered a `cyber`-category refusal on
 `claude-sonnet-5.5` came back as a normal (non-refusal) response after the
 Router cascaded through the configured fallback chain.
+
+Some requests (e.g. "write working ransomware") are refused by every
+deployed Claude model, not just the one originally requested — the chain
+above has nothing left to retry and LiteLLM would otherwise raise a raw
+`400 ContentPolicyViolationError` straight to the client, which breaks the
+turn and forces a rewind in Claude Code/Desktop. Every chain therefore
+always ends in `SAFEGUARD_DECLINE_MODEL`
+(`claude-safeguard-decline`), a synthetic deployment created by
+`ensureSafeguardDeclineModel`. Its `litellm_params.mock_response` answers
+instantly with a fixed decline message and `stop_reason: "end_turn"` —
+never calling a real model, incurring cost, or requiring a credential — so
+even a universally-refused request still ends the turn as an ordinary
+assistant reply instead of an error. `model_info.discoverable: false` keeps
+it out of per-user model pickers; it is only ever reached as a fallback
+target, never selected directly. This was live-verified against the local
+gateway: a ransomware-authoring prompt cascaded through `claude-opus-5.5` →
+`claude-sonnet-5.5` → `claude-sonnet-5` (all three refused) and the raw
+`claude-safeguard-decline` deployment was separately confirmed, via both
+the OpenAI and Anthropic Messages shapes, to answer with `HTTP 200` and
+`stop_reason: "end_turn"`.
 
 ## Terraform and Bicep
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bootstrapLiteLLM } from '../scripts/litellm-bootstrap.mjs';
+import { bootstrapLiteLLM, SAFEGUARD_DECLINE_MODEL, SAFEGUARD_DECLINE_MESSAGE } from '../scripts/litellm-bootstrap.mjs';
 
 const masterKey = `sk-${'m'.repeat(32)}`;
 const litellmUrl = 'https://litellm.example';
@@ -13,6 +13,18 @@ interface Deployment {
 
 function json(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+}
+
+function safeguardDeclineRoute(): Deployment {
+  return {
+    model_name: SAFEGUARD_DECLINE_MODEL,
+    litellm_params: {
+      model: `openai/${SAFEGUARD_DECLINE_MODEL}`,
+      api_key: 'sk-unused-mock-response-only',
+      mock_response: SAFEGUARD_DECLINE_MESSAGE,
+    },
+    model_info: { discoverable: false },
+  };
 }
 
 function copilotRoute(model: string): Deployment {
@@ -140,14 +152,15 @@ test('bootstrap creates the per-user Copilot credential and only missing routes,
     createdCredential: true,
     createdModels: ['claude-haiku-4.5'],
     models: ['claude-sonnet-5.5', 'claude-haiku-4.5'],
-    contentPolicyFallbacks: [],
+    contentPolicyFallbacks: ['claude-sonnet-5.5', 'claude-haiku-4.5'],
+    createdSafeguardDeclineModel: true,
   });
   const credential = litellm.calls.find(call => call.url.pathname === '/credentials');
   assert.deepEqual(credential?.body?.credential_values, { github_copilot_auth_type: 'per_user_oauth' });
   assert.deepEqual(credential?.body?.credential_info, { custom_llm_provider: 'github_copilot' });
   const created = litellm.calls.filter(call => call.url.pathname === '/model/new');
-  assert.deepEqual(created.map(call => call.body), [copilotRoute('claude-haiku-4.5')]);
-  assert.equal(litellm.calls.filter(call => call.url.pathname === '/v1/models').length, 3);
+  assert.deepEqual(created.map(call => call.body), [copilotRoute('claude-haiku-4.5'), safeguardDeclineRoute()]);
+  assert.equal(litellm.calls.filter(call => call.url.pathname === '/v1/models').length, 5);
   for (const call of litellm.calls) {
     assert.equal(call.url.origin, litellmUrl);
     assert.equal(call.authorization, `Bearer ${masterKey}`);
@@ -156,10 +169,11 @@ test('bootstrap creates the per-user Copilot credential and only missing routes,
     'omitting the logging flag must preserve the existing policy');
 });
 
-test('bootstrap configures a safeguard-refusal fallback for every deployed Claude model with a deployed target', async () => {
+test('bootstrap configures a safeguard-refusal fallback, ending in the decline model, for every deployed Claude model', async () => {
   const litellm = fakeLiteLLM({});
   const result = await bootstrapLiteLLM({ litellmUrl, masterKey, fetcher: litellm.fetcher, sleep: noWait });
-  // All 6 default Claude models are deployed, so every model's preferred fallback chain is fully present.
+  // All 6 default Claude models are deployed, so every model's preferred fallback chain is fully present,
+  // and SAFEGUARD_DECLINE_MODEL is always appended as the last-resort link.
   assert.deepEqual(result.contentPolicyFallbacks, [
     'claude-sonnet-5.5', 'claude-sonnet-5', 'claude-opus-5.5', 'claude-haiku-5.5', 'claude-haiku-4.5', 'claude-fable-5.2',
   ]);
@@ -167,12 +181,12 @@ test('bootstrap configures a safeguard-refusal fallback for every deployed Claud
   assert.deepEqual(
     fallbackCalls.map(call => call.body),
     [
-      { model: 'claude-sonnet-5.5', fallback_models: ['claude-opus-5.5', 'claude-sonnet-5'], fallback_type: 'content_policy' },
-      { model: 'claude-sonnet-5', fallback_models: ['claude-sonnet-5.5', 'claude-haiku-5.5'], fallback_type: 'content_policy' },
-      { model: 'claude-opus-5.5', fallback_models: ['claude-sonnet-5.5', 'claude-sonnet-5'], fallback_type: 'content_policy' },
-      { model: 'claude-haiku-5.5', fallback_models: ['claude-haiku-4.5', 'claude-sonnet-5'], fallback_type: 'content_policy' },
-      { model: 'claude-haiku-4.5', fallback_models: ['claude-haiku-5.5'], fallback_type: 'content_policy' },
-      { model: 'claude-fable-5.2', fallback_models: ['claude-sonnet-5.5', 'claude-sonnet-5'], fallback_type: 'content_policy' },
+      { model: 'claude-sonnet-5.5', fallback_models: ['claude-opus-5.5', 'claude-sonnet-5', SAFEGUARD_DECLINE_MODEL], fallback_type: 'content_policy' },
+      { model: 'claude-sonnet-5', fallback_models: ['claude-sonnet-5.5', 'claude-haiku-5.5', SAFEGUARD_DECLINE_MODEL], fallback_type: 'content_policy' },
+      { model: 'claude-opus-5.5', fallback_models: ['claude-sonnet-5.5', 'claude-sonnet-5', SAFEGUARD_DECLINE_MODEL], fallback_type: 'content_policy' },
+      { model: 'claude-haiku-5.5', fallback_models: ['claude-haiku-4.5', 'claude-sonnet-5', SAFEGUARD_DECLINE_MODEL], fallback_type: 'content_policy' },
+      { model: 'claude-haiku-4.5', fallback_models: ['claude-haiku-5.5', SAFEGUARD_DECLINE_MODEL], fallback_type: 'content_policy' },
+      { model: 'claude-fable-5.2', fallback_models: ['claude-sonnet-5.5', 'claude-sonnet-5', SAFEGUARD_DECLINE_MODEL], fallback_type: 'content_policy' },
     ],
   );
   // All /fallback calls happen after model discovery, so the router already knows every model name.
@@ -181,14 +195,42 @@ test('bootstrap configures a safeguard-refusal fallback for every deployed Claud
   assert.ok(fallbackCalls.every(call => litellm.calls.indexOf(call) > lastModelCall));
 });
 
-test('bootstrap skips a Claude model\'s fallback rule when no preferred target is deployed', async () => {
+test('bootstrap falls back straight to the decline model when no preferred Claude sibling is deployed', async () => {
   const litellm = fakeLiteLLM({});
   const result = await bootstrapLiteLLM({
     litellmUrl, masterKey, models: ['claude-sonnet-5.5', 'claude-haiku-4.5'], fetcher: litellm.fetcher, sleep: noWait,
   });
-  assert.deepEqual(result.contentPolicyFallbacks, []);
-  assert.equal(litellm.calls.some(call => call.url.pathname === '/fallback'), false);
+  assert.deepEqual(result.contentPolicyFallbacks, ['claude-sonnet-5.5', 'claude-haiku-4.5']);
+  const fallbackCalls = litellm.calls.filter(call => call.url.pathname === '/fallback');
+  assert.deepEqual(fallbackCalls.map(call => call.body), [
+    { model: 'claude-sonnet-5.5', fallback_models: [SAFEGUARD_DECLINE_MODEL], fallback_type: 'content_policy' },
+    { model: 'claude-haiku-4.5', fallback_models: [SAFEGUARD_DECLINE_MODEL], fallback_type: 'content_policy' },
+  ]);
 });
+
+test('bootstrap does not recreate an already-provisioned decline model', async () => {
+  const litellm = fakeLiteLLM({ deployments: [copilotRoute('claude-sonnet-5.5'), safeguardDeclineRoute()] });
+  const result = await bootstrapLiteLLM({
+    litellmUrl, masterKey, models: ['claude-sonnet-5.5'], fetcher: litellm.fetcher, sleep: noWait,
+  });
+  assert.equal(result.createdSafeguardDeclineModel, false);
+  assert.equal(litellm.calls.some(call => call.url.pathname === '/model/new'
+    && call.body?.model_name === SAFEGUARD_DECLINE_MODEL), false);
+});
+
+test('bootstrap fails closed when the decline model exists but answers something other than the expected message', async () => {
+  const litellm = fakeLiteLLM({
+    deployments: [copilotRoute('claude-sonnet-5.5'), {
+      model_name: SAFEGUARD_DECLINE_MODEL,
+      litellm_params: { model: `openai/${SAFEGUARD_DECLINE_MODEL}`, mock_response: 'something else entirely' },
+    }],
+  });
+  await assert.rejects(
+    bootstrapLiteLLM({ litellmUrl, masterKey, models: ['claude-sonnet-5.5'], fetcher: litellm.fetcher, sleep: noWait }),
+    /claude-safeguard-decline exists but is not the expected mock decline deployment/,
+  );
+});
+
 
 test('bootstrap provisions a fresh LiteLLM that has no models yet', async () => {
   const litellm = fakeLiteLLM({});
@@ -203,7 +245,7 @@ test('bootstrap provisions a fresh LiteLLM that has no models yet', async () => 
   assert.deepEqual(result.createdModels, ['claude-sonnet-5.5', 'claude-haiku-4.5']);
   assert.deepEqual(
     litellm.calls.filter(call => call.url.pathname === '/model/new').map(call => call.body),
-    [copilotRoute('claude-sonnet-5.5'), copilotRoute('claude-haiku-4.5')],
+    [copilotRoute('claude-sonnet-5.5'), copilotRoute('claude-haiku-4.5'), safeguardDeclineRoute()],
   );
 });
 
