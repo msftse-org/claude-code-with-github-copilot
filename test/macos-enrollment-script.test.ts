@@ -38,6 +38,58 @@ test('macOS enrollment script rejects malformed virtual keys before network acce
   );
 });
 
+test('prepare_stop_failure_hook merges a managed StopFailure hook without disturbing other hooks', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'ccgc-stopfailure-'));
+  try {
+    const settingsPath = join(home, 'settings.json');
+    await writeFile(settingsPath, JSON.stringify({
+      hooks: {
+        SessionStart: [{ matcher: '', hooks: [] }],
+        StopFailure: [{ matcher: 'server_error', hooks: [{ type: 'command', command: 'notify-me', async: false }] }],
+      },
+    }));
+    const run = () => exec('/bin/bash', [
+      '-c', 'source "$1"; prepare_stop_failure_hook "$2"', 'bash', script.pathname, settingsPath,
+    ], { env: { ...process.env, HOME: home } });
+    await run();
+    await run(); // idempotency: running twice must not duplicate the managed entry
+    const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
+    assert.deepEqual(settings.hooks.SessionStart, [{ matcher: '', hooks: [] }]);
+    assert.deepEqual(settings.hooks.StopFailure[0], {
+      matcher: 'server_error', hooks: [{ type: 'command', command: 'notify-me', async: false }],
+    });
+    assert.equal(settings.hooks.StopFailure.length, 2);
+    assert.deepEqual(settings.hooks.StopFailure[1], {
+      matcher: 'invalid_request',
+      hooks: [{
+        type: 'command',
+        command: `'/bin/bash' '${join(home, '.local/share/ccgc/enterprise/ccgc-enterprise-macos.sh')}' stopfailure-hook`,
+        async: true,
+      }],
+    });
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('stopfailure-hook ignores unrelated API errors and reacts only to the Anthropic safeguard refusal', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'ccgc-stopfailure-hook-'));
+  try {
+    const logPath = join(home, '.local/share/ccgc/enterprise/stopfailure-relogin.log');
+    const runHook = (input: string) => exec('/bin/bash', [
+      '-c', 'source "$1"; printf \'%s\' "$2" | stopfailure_hook', 'bash', script.pathname, input,
+    ], { env: { ...process.env, HOME: home } });
+
+    await runHook(JSON.stringify({ error: 'rate_limit', last_assistant_message: 'Rate limited, please retry later' }));
+    await assert.rejects(readFile(logPath, 'utf8'), { code: 'ENOENT' });
+
+    await runHook(JSON.stringify({
+      error: 'invalid_request',
+      last_assistant_message: 'Anthropic safeguard refusal (category: cyber)',
+    }));
+    const log = await readFile(logPath, 'utf8');
+    assert.match(log, /safeguard refusal detected via StopFailure hook; refreshing session/);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test('macOS enrollment script without a built-in gateway stops before asking for the key', async () => {
   await assert.rejects(exec('/bin/bash', [script.pathname]), error => {
     const stderr = String((error as { stderr?: string }).stderr);
@@ -530,7 +582,15 @@ test('standalone default enrollment opens GitHub and installs a verified direct 
     assert.equal(profile.githubLogin, 'example-user');
     assert.deepEqual(profile.models, ['claude-sonnet-5.5', 'claude-haiku-4.5']);
     assert.equal(settings.unrelatedSetting, undefined);
-    assert.deepEqual(Object.keys(settings).sort(), ['apiKeyHelper', 'env', 'model', 'permissions']);
+    assert.deepEqual(Object.keys(settings).sort(), ['apiKeyHelper', 'env', 'hooks', 'model', 'permissions']);
+    assert.deepEqual(settings.hooks.StopFailure, [{
+      matcher: 'invalid_request',
+      hooks: [{
+        type: 'command',
+        command: `'/bin/bash' '${join(home, '.local/share/ccgc/enterprise/ccgc-enterprise-macos.sh')}' stopfailure-hook`,
+        async: true,
+      }],
+    }]);
     assert.equal(settings.permissions.defaultMode, 'manual');
     const settingsBackups = (await readdir(join(home, '.claude'))).filter(name => name.startsWith('settings.json.ccgc-backup.'));
     assert.equal(settingsBackups.length, 1, 'configure should not back up clean settings again');
