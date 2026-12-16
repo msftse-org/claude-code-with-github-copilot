@@ -58,6 +58,12 @@ function fakeLiteLLM({ credential, deployments = [], advertiseFrom = 1 }: {
       listings += 1;
       return json({ data: (listings >= advertiseFrom ? models : deployments).map(model => ({ id: model.model_name })) });
     }
+    if (url.pathname === '/fallback' && method === 'POST') {
+      return json({
+        model: body?.model, fallback_models: body?.fallback_models, fallback_type: body?.fallback_type,
+        message: 'Fallback configuration created successfully',
+      });
+    }
     return json({ error: { message: 'unexpected request' } }, 500);
   };
   return { calls, fetcher };
@@ -134,6 +140,7 @@ test('bootstrap creates the per-user Copilot credential and only missing routes,
     createdCredential: true,
     createdModels: ['claude-haiku-4.5'],
     models: ['claude-sonnet-5.5', 'claude-haiku-4.5'],
+    contentPolicyFallbacks: [],
   });
   const credential = litellm.calls.find(call => call.url.pathname === '/credentials');
   assert.deepEqual(credential?.body?.credential_values, { github_copilot_auth_type: 'per_user_oauth' });
@@ -147,6 +154,40 @@ test('bootstrap creates the per-user Copilot credential and only missing routes,
   }
   assert.equal(litellm.calls.some(call => call.url.pathname.startsWith('/config/')), false,
     'omitting the logging flag must preserve the existing policy');
+});
+
+test('bootstrap configures a safeguard-refusal fallback for every deployed Claude model with a deployed target', async () => {
+  const litellm = fakeLiteLLM({});
+  const result = await bootstrapLiteLLM({ litellmUrl, masterKey, fetcher: litellm.fetcher, sleep: noWait });
+  // All 6 default Claude models are deployed, so every model's preferred fallback chain is fully present.
+  assert.deepEqual(result.contentPolicyFallbacks, [
+    'claude-sonnet-5.5', 'claude-sonnet-5', 'claude-opus-5.5', 'claude-haiku-5.5', 'claude-haiku-4.5', 'claude-fable-5.2',
+  ]);
+  const fallbackCalls = litellm.calls.filter(call => call.url.pathname === '/fallback');
+  assert.deepEqual(
+    fallbackCalls.map(call => call.body),
+    [
+      { model: 'claude-sonnet-5.5', fallback_models: ['claude-opus-5.5', 'claude-sonnet-5'], fallback_type: 'content_policy' },
+      { model: 'claude-sonnet-5', fallback_models: ['claude-sonnet-5.5', 'claude-haiku-5.5'], fallback_type: 'content_policy' },
+      { model: 'claude-opus-5.5', fallback_models: ['claude-sonnet-5.5', 'claude-sonnet-5'], fallback_type: 'content_policy' },
+      { model: 'claude-haiku-5.5', fallback_models: ['claude-haiku-4.5', 'claude-sonnet-5'], fallback_type: 'content_policy' },
+      { model: 'claude-haiku-4.5', fallback_models: ['claude-haiku-5.5'], fallback_type: 'content_policy' },
+      { model: 'claude-fable-5.2', fallback_models: ['claude-sonnet-5.5', 'claude-sonnet-5'], fallback_type: 'content_policy' },
+    ],
+  );
+  // All /fallback calls happen after model discovery, so the router already knows every model name.
+  const lastModelCall = Math.max(...litellm.calls
+    .map((call, index) => (call.url.pathname === '/model/new' ? index : -1)));
+  assert.ok(fallbackCalls.every(call => litellm.calls.indexOf(call) > lastModelCall));
+});
+
+test('bootstrap skips a Claude model\'s fallback rule when no preferred target is deployed', async () => {
+  const litellm = fakeLiteLLM({});
+  const result = await bootstrapLiteLLM({
+    litellmUrl, masterKey, models: ['claude-sonnet-5.5', 'claude-haiku-4.5'], fetcher: litellm.fetcher, sleep: noWait,
+  });
+  assert.deepEqual(result.contentPolicyFallbacks, []);
+  assert.equal(litellm.calls.some(call => call.url.pathname === '/fallback'), false);
 });
 
 test('bootstrap provisions a fresh LiteLLM that has no models yet', async () => {

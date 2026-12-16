@@ -13,6 +13,20 @@ const MODEL_PATTERN = /^claude-[a-z0-9.-]{1,64}$/;
 export const DEFAULT_CODEX_MODEL = 'gpt-6.1-sol';
 const CODEX_MODEL_PATTERN = /^gpt-[a-z0-9][a-z0-9.-]{1,63}$/;
 
+// Anthropic safeguard classifiers can refuse a Claude request (stop_reason: "refusal")
+// instead of erroring: https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback.
+// LiteLLM's content_policy fallback retries a refused request on another deployment server-side,
+// so the client never sees the refusal and the conversation's context is never broken.
+// Order is priority: each model falls back to a comparable-or-stronger model first.
+export const CONTENT_POLICY_FALLBACKS = Object.freeze({
+  'claude-opus-5.5': Object.freeze(['claude-sonnet-5.5', 'claude-sonnet-5']),
+  'claude-sonnet-5.5': Object.freeze(['claude-opus-5.5', 'claude-sonnet-5']),
+  'claude-sonnet-5': Object.freeze(['claude-sonnet-5.5', 'claude-haiku-5.5']),
+  'claude-haiku-5.5': Object.freeze(['claude-haiku-4.5', 'claude-sonnet-5']),
+  'claude-haiku-4.5': Object.freeze(['claude-haiku-5.5']),
+  'claude-fable-5.2': Object.freeze(['claude-sonnet-5.5', 'claude-sonnet-5']),
+});
+
 export function isCodexModel(model) {
   return typeof model === 'string' && CODEX_MODEL_PATTERN.test(model);
 }
@@ -156,6 +170,27 @@ async function ensureModels(call, models) {
   return created;
 }
 
+// Configures each deployed Claude model to retry, server-side, on another deployed Claude
+// model when Anthropic's safeguard classifier refuses a request. Idempotent: POST /fallback
+// creates or replaces the rule. Models with no deployed fallback target (e.g. a solo deploy
+// of one Claude model) are left alone rather than failing the bootstrap.
+async function ensureContentPolicyFallbacks(call, models) {
+  const deployed = new Set(models);
+  const configured = [];
+  for (const model of models) {
+    const chain = CONTENT_POLICY_FALLBACKS[model];
+    if (!chain) continue;
+    const fallbackModels = chain.filter(candidate => deployed.has(candidate));
+    if (!fallbackModels.length) continue;
+    await call('/fallback', {
+      method: 'POST',
+      body: { model, fallback_models: fallbackModels, fallback_type: 'content_policy' },
+    });
+    configured.push(model);
+  }
+  return configured;
+}
+
 // Models are stored in PostgreSQL; other replicas load them on their next database sync.
 async function waitForModels(call, models, { attempts, delayMs, sleep }) {
   let missing = models;
@@ -236,11 +271,12 @@ export async function bootstrapLiteLLM({
   const createdCredential = await ensureCredential(call);
   const createdModels = await ensureModels(call, approved);
   await waitForModels(call, approved, { attempts, delayMs, sleep });
+  const contentPolicyFallbacks = await ensureContentPolicyFallbacks(call, approved);
   // Omission preserves existing UI/DB policy; a fresh gateway defaults to off.
   if (storePromptsInSpendLogs !== undefined) {
     await configurePromptStorage({
       litellmUrl: origin, masterKey, enabled: storePromptsInSpendLogs, fetcher, sleep, attempts, delayMs,
     });
   }
-  return { createdCredential, createdModels, models: approved };
+  return { createdCredential, createdModels, models: approved, contentPolicyFallbacks };
 }

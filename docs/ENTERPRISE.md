@@ -244,6 +244,25 @@ by name, so the pinned image needs no Fable-specific entry. That is confirmed
 from LiteLLM's source and synthetic tests only; Fable has not yet been called
 live through this gateway.
 
+### Safeguard-refusal fallback
+
+Anthropic's cyber/bio/frontier-LLM/etc. safeguard classifiers can return
+`stop_reason: "refusal"` on an otherwise normal request. Copilot's backend
+passes this shape through unchanged, and bootstrap configures LiteLLM's
+`content_policy_fallbacks` so the Router retries a refusal on another
+deployed Claude model server-side before the client ever sees it — the
+client gets a normal `200` response instead of an empty refusal, and the
+conversation/session context stays intact. `ensureContentPolicyFallbacks`
+in `scripts/litellm-bootstrap.mjs` creates one rule per deployed model from
+a fixed priority chain (e.g. `claude-sonnet-5.5` → `claude-opus-5.5` →
+`claude-sonnet-5`), filtered down to whichever fallback targets are
+actually deployed; a model with no deployed fallback target is left
+unconfigured. Rules are stored in LiteLLM's PostgreSQL database (same as
+model routes) and survive redeploys. This was live-verified against the
+Azure gateway: a prompt that triggered a `cyber`-category refusal on
+`claude-sonnet-5.5` came back as a normal (non-refusal) response after the
+Router cascaded through the configured fallback chain.
+
 ## Terraform and Bicep
 
 Both definitions deploy the same resources, names, and settings:
