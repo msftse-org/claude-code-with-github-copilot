@@ -130,6 +130,23 @@ client's models. **Not repeated:** the per-model shell runs for the other eight
 GPT models, the ChatGPT-sign-in `codex exec` run, and every Desktop check.
 Those results above remain **1.111.0** evidence.
 
+**LiteLLM 1.113.6 re-verification (2026-12-17).** The pilot gateway was
+upgraded to the digest-pinned official image **1.113.6**; its `cosign`
+signature was verified against the upstream release workflow identity.
+Re-established on that version: readiness with the database connected
+(`{"status":"healthy","db":"connected"}`); the Codex helper's `doctor`
+(Codex CLI 0.172.0, configuration and catalog check, one live Copilot
+Responses request, and the restricted `ccgc_github` web search), reporting
+"Codex configuration, Copilot Responses, and restricted GitHub MCP are
+healthy"; and the Claude helper's `doctor` (Claude Code 2.1.352, Claude
+Desktop 19.28495.1), reporting local settings, Keychain, binding, model
+discovery, output limit, and live inference all healthy on the default
+`claude-sonnet-5.5` model. **Not repeated:** the nine-model Codex key list,
+the per-model shell runs for the other eight GPT models, the ChatGPT-sign-in
+`codex exec` run, HTTP 403 cross-client model checks, and every Desktop UI
+check (gateway/helper file verification only, not interactive use). Those
+results above remain **1.113.5**-or-earlier evidence.
+
 ## Administrator: enable Codex
 
 For a new deployment, append `--codex-models gpt-6.1-sol` to the normal
