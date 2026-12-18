@@ -118,6 +118,35 @@ The nine models above are the ones enabled and live-tested for this pilot, not
 a guarantee that every Copilot Business seat or organization receives the
 same set.
 
+**LiteLLM 1.113.5 re-verification (2026-12-15).** The pilot gateway was
+upgraded to the digest-pinned official image **1.113.5**; its `cosign`
+signature was verified against the upstream release workflow identity.
+Re-established on that version: readiness with the database connected; the
+Codex helper's `doctor` (configuration and catalog check, one live Copilot
+Responses request on `gpt-6.1-sol`, and the restricted `ccgc_github` web
+search); the nine-model Codex key list; one live `claude-haiku-4.5` request
+with the Claude key; and HTTP 403 when either client's key requests the other
+client's models. **Not repeated:** the per-model shell runs for the other eight
+GPT models, the ChatGPT-sign-in `codex exec` run, and every Desktop check.
+Those results above remain **1.111.0** evidence.
+
+**LiteLLM 1.113.6 re-verification (2026-12-17).** The pilot gateway was
+upgraded to the digest-pinned official image **1.113.6**; its `cosign`
+signature was verified against the upstream release workflow identity.
+Re-established on that version: readiness with the database connected
+(`{"status":"healthy","db":"connected"}`); the Codex helper's `doctor`
+(Codex CLI 0.172.0, configuration and catalog check, one live Copilot
+Responses request, and the restricted `ccgc_github` web search), reporting
+"Codex configuration, Copilot Responses, and restricted GitHub MCP are
+healthy"; and the Claude helper's `doctor` (Claude Code 2.1.352, Claude
+Desktop 19.28495.1), reporting local settings, Keychain, binding, model
+discovery, output limit, and live inference all healthy on the default
+`claude-sonnet-5.5` model. **Not repeated:** the nine-model Codex key list,
+the per-model shell runs for the other eight GPT models, the ChatGPT-sign-in
+`codex exec` run, HTTP 403 cross-client model checks, and every Desktop UI
+check (gateway/helper file verification only, not interactive use). Those
+results above remain **1.113.5**-or-earlier evidence.
+
 ## Administrator: enable Codex
 
 For a new deployment, append `--codex-models gpt-6.1-sol` to the normal
@@ -263,6 +292,12 @@ bash "$HOME/.local/share/ccgc/codex/ccgc-codex-macos.sh" doctor
 `doctor` makes a bounded live request and can consume Copilot allowance.
 It does not prove interactive Desktop tool compatibility. `configure`
 refreshes model metadata and merges configuration without issuing another key.
+LiteLLM refreshes its model cost map from a remote document when it starts
+unless `LITELLM_LOCAL_MODEL_COST_MAP=True`, so restarting or upgrading the
+gateway can change the context limits it advertises even with a digest-pinned
+image. `doctor` then fails closed with
+`Codex model metadata changed; run configure.`; run `configure` to rebuild the
+catalog.
 For credential expiry, IT reenrolls with `--client codex`; rerun the installer
 with the new key. Renewal keeps the saved authentication mode unless
 `--chatgpt-sign-in` or `--no-chatgpt-sign-in` is passed. To select a non-default
