@@ -25,6 +25,48 @@ Onboarding is intentionally split by client: Claude uses
 library into its own standalone artifact; it does not replace or reconfigure the
 Claude script, key, profile, or setup file.
 
+## Architecture
+
+This is the same gateway and employee identity shown in the
+[README's combined diagram](../README.md#architecture), scoped to the Codex
+path only.
+
+```mermaid
+flowchart LR
+  subgraph Mac["Employee Mac"]
+    CX["Codex CLI / Desktop"]
+    CFG["~/.codex/config.toml<br/>+ Keychain: codex key"]
+    CX -- "command-backed auth" --> CFG
+  end
+  IT["Enterprise IT<br/>npm run access -- enroll --client codex"]
+  subgraph GH["GitHub"]
+    COP["GitHub Copilot API"]
+  end
+  subgraph AZ["Azure"]
+    LL["LiteLLM<br/>Azure Container Apps"]
+    PG[("PostgreSQL<br/>private, zone-redundant HA")]
+    KV["Key Vault<br/>private endpoint"]
+    NAT["NAT gateway<br/>static egress IP"]
+  end
+  IT -- "master key: create/reuse user + codex key" --> LL
+  CX -- "HTTPS /v1/responses, Bearer codex key" --> LL
+  LL -- "users, keys, encrypted GitHub tokens" --> PG
+  LL -. "master key, salt key, DB URL" .-> KV
+  LL -- "same employee's own Copilot token" --> NAT --> COP
+```
+
+The illustration below depicts the same enroll/setup/use flow described in the
+diagram and table on this page.
+
+![Illustrative diagram of Codex enrollment: Enterprise IT enrolls with --client codex, LiteLLM issues a separate Codex key reusing the employee's user, the employee runs the Codex setup script and approves GitHub device flow, then Codex CLI/Desktop sends requests through the LiteLLM gateway to GitHub Copilot's GPT models, with PostgreSQL storing users and encrypted GitHub credentials](images/codex-onboarding-concept.png)
+
+| Step | What happens |
+|---|---|
+| Enroll | An administrator runs `npm run access -- enroll <login> --client codex`. This reuses the employee's existing LiteLLM user (creating it if Codex is the first client enrolled) and issues a separate 90-day key restricted to the approved GPT models and `/v1/responses`. |
+| Set up | The employee runs the Codex setup file, which is `scripts/ccgc-codex-macos.sh` built with the deployment's LiteLLM URL, pastes the Codex key, and approves GitHub's device flow. The script verifies the key's model routes, stores it in Keychain, and merges `~/.codex/config.toml` without disturbing unrelated Codex settings. |
+| Use | Codex sends its key to the same LiteLLM gateway over native `/v1/responses`. LiteLLM authenticates it, enforces the Codex key's own model and route restrictions, records spend under the shared employee user, and calls Copilot with that employee's own GitHub connection — the identical per-user credential Claude Code uses. |
+| Revoke | `npm run access -- revoke-client <login> --client codex` deletes only the Codex key. The employee's Claude key, LiteLLM user, and Copilot connection are untouched. |
+
 ## Verification status
 
 Pilot evidence on **2026-11-29**, using the unmodified official LiteLLM
