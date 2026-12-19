@@ -33,7 +33,7 @@ unchanged. See the [Codex guide and verification status](docs/CODEX.md).
 | **Claude Code CLI / Desktop** | Anthropic Messages via LiteLLM | Daily coding assistant on the employee's own Copilot entitlement | Claude Opus/Sonnet/Haiku/Fable responses, selectable model catalog |
 | **Codex CLI / Desktop (optional)** | Native OpenAI `/v1/responses` via LiteLLM | Same, for employees who prefer Codex | Approved Copilot GPT model responses |
 | **Enterprise IT tooling** (`npm run access`) | Node.js CLI over the LiteLLM admin API | Enroll, renew, and revoke employees or a single client | Per-user 90-day keys with model, budget, and rate policy |
-| **GitHub MCP web search** (opt-in) | Restricted stdio GitHub MCP transport | Safe web search during a coding session | Read-only search results, no write scopes |
+| **GitHub MCP web search** (included) | Restricted stdio GitHub MCP transport | Safe web search during a coding session | Read-only search results, no write scopes |
 | **Request/response logging** (opt-in, admin flag) | LiteLLM spend-log content storage | Audit or debug a gateway | Stored prompts/responses; off by default on new gateways |
 
 Core properties:
@@ -59,11 +59,11 @@ Prepare only the tools and access needed for your role.
 
 | Path | Tooling |
 | --- | --- |
-| Azure deployment (administrator) | Node.js 24, and either Terraform 1.11+ or Azure CLI with the Bicep extension |
-| Employee enrollment/revocation (administrator) | Node.js 24 and the deployment's private secrets file |
+| Azure deployment (administrator) | Node.js 24, Azure CLI (logged in with `az login`), GitHub CLI (`gh auth login`), and either Terraform 1.11+ or the Azure CLI Bicep extension |
+| Employee enrollment/revocation (administrator) | Node.js 24, GitHub CLI, and the deployment's private secrets file |
 | Claude Code setup (employee, macOS) | macOS, Claude Code `2.1.296` or newer; no checkout, Node.js, or LiteLLM login needed |
-| Codex setup (employee, macOS, optional) | macOS, Codex CLI; the setup artifact embeds Node.js 24 only at build time |
-| Development checks (contributor) | Node.js 24, Terraform 1.11+, Azure CLI with Bicep |
+| Codex setup (employee, macOS, optional) | macOS, an official Codex CLI release, and Node.js 24 (the stdio MCP helper runs on it) |
+| Development checks (contributor) | Node.js 24, Terraform 1.11+, Azure CLI with Bicep, GitHub CLI |
 
 ### Azure and GitHub Access
 
@@ -103,7 +103,9 @@ before you deploy, and choose one IaC engine per environment.
 ### 1. Deploy the gateway
 
 ```bash
-# Preview only (default): no Azure changes
+# Preview only (default): no deployment changes. With Terraform, this still
+# reads remote state, which first allows this machine's public IPv4 address
+# through the state storage account's network security perimeter.
 node scripts/deploy.mjs --subscription <subscription-id>
 
 # Deploy for real
@@ -213,8 +215,9 @@ LiteLLM user, and requests over native `/v1/responses`.
   Codex instead of running separate stacks per client.
 - Calls Copilot with the **key owner's own connection**, so spend, budget, and
   rate limits are always attributable to that employee.
-- Keeps Codex, GitHub MCP web search, and request/response logging **opt-in**;
-  existing Claude defaults never change underneath an employee.
+- Keeps Codex and request/response logging **opt-in**; GitHub MCP web search
+  is included for every enrollment. Existing Claude defaults never change
+  underneath an employee.
 
 This is an enterprise pilot gateway, not a general-purpose LLM proxy: it
 accepts only the approved Claude and Copilot GPT models, and every request
