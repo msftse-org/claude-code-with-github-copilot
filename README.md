@@ -357,3 +357,7 @@ For Codex- or client-version-specific verification gaps, see the
 - [GitHub MCP web search](docs/GITHUB-MCP.md)
 - [Request/response logging](docs/LOGGING.md)
 - [Mac employee guide](docs/mac/README.md)
+
+## License
+
+This repository is [MIT licensed](LICENSE).
