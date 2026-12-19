@@ -55,6 +55,11 @@ flowchart LR
   LL -- "same employee's own Copilot token" --> NAT --> COP
 ```
 
+The illustration below depicts the same enroll/setup/use flow described in the
+diagram and table on this page.
+
+![Illustrative diagram of Codex enrollment: Enterprise IT enrolls with --client codex, LiteLLM issues a separate Codex key reusing the employee's user, the employee runs the Codex setup script and approves GitHub device flow, then Codex CLI/Desktop sends requests through the LiteLLM gateway to GitHub Copilot's GPT models, with PostgreSQL storing users and encrypted GitHub credentials](images/codex-onboarding-concept.png)
+
 | Step | What happens |
 |---|---|
 | Enroll | An administrator runs `npm run access -- enroll <login> --client codex`. This reuses the employee's existing LiteLLM user (creating it if Codex is the first client enrolled) and issues a separate 90-day key restricted to the approved GPT models and `/v1/responses`. |
