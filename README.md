@@ -67,6 +67,16 @@ the image are illustrative, not the supported catalog.
 
 ![Conceptual SSO onboarding and Claude Code requests through LiteLLM using each employee's GitHub Copilot connection](docs/images/sso-onboarding-concept.jpeg)
 
+### Codex enrollment flow
+
+Unlike the SSO image above, this illustration reflects the implemented Codex
+enrollment and request flow described in the [Codex guide](docs/CODEX.md#architecture):
+administrator CLI enrollment with `--client codex`, a separate Codex key
+reusing the employee's existing LiteLLM user, and requests over native
+`/v1/responses`.
+
+![Illustrative diagram of Codex enrollment: Enterprise IT enrolls with --client codex, LiteLLM issues a separate Codex key reusing the employee's user, the employee runs the Codex setup script and approves GitHub device flow, then Codex CLI/Desktop sends requests through the LiteLLM gateway to GitHub Copilot's GPT models, with PostgreSQL storing users and encrypted GitHub credentials](docs/images/codex-onboarding-concept.png)
+
 ## Repository layout
 
 | Path | Purpose |
