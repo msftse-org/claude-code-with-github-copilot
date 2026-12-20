@@ -208,6 +208,10 @@ Desktop Gateway configuration, and updates
 
 - sets the enrolled LiteLLM gateway as `ANTHROPIC_BASE_URL`
 - configures Sonnet 5.5 as the default, regardless of gateway discovery order
+- sets `switchModelsOnFlag: false` (Ask each time). If Claude Code offers to
+  switch after a flag, choose to edit the prompt to stay on the current model.
+  To upgrade, run `bash "$HOME/Downloads/ccgc-enterprise-setup.command" configure`
+  with the updated installer from IT, then restart Claude Code.
 - enables gateway model discovery
 - installs the enterprise `apiKeyHelper`
 - sets a one-minute helper cache
