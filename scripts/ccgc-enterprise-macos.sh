@@ -395,7 +395,7 @@ EOF
     if [ "$existing" != '{}' ]; then
       foreign=0
     elif [ "$mode" = full ]; then
-      for key in env model apiKeyHelper permissions.defaultMode; do
+      for key in env model apiKeyHelper switchModelsOnFlag permissions.defaultMode; do
         /usr/bin/plutil -remove "$key" "$probe" >/dev/null 2>&1 || true
       done
       if [ "$(/usr/bin/plutil -extract permissions json -o - "$probe" 2>/dev/null)" = '{}' ]; then
@@ -1071,39 +1071,6 @@ installed_helper() {
   printf "%s token" "$(shell_quote /bin/bash) $(shell_quote "$INSTALL_PATH")"
 }
 
-stopfailure_hook_command() {
-  printf "%s stopfailure-hook" "$(shell_quote /bin/bash) $(shell_quote "$INSTALL_PATH")"
-}
-
-# Merges one managed StopFailure hook into settings.json without disturbing any other hook the
-# employee has configured. Idempotent: re-running configure/enroll never duplicates this entry,
-# because it is identified by its own command string rather than position. All JSON is built via
-# plutil primitives (-string/-bool) so the command string never has to be hand-escaped into JSON.
-prepare_stop_failure_hook() {
-  local output="$1"
-  local command
-  local group_file
-  command="$(stopfailure_hook_command)"
-  /usr/bin/plutil -type hooks "$output" >/dev/null 2>&1 ||
-    /usr/bin/plutil -insert hooks -json '{}' "$output"
-  /usr/bin/plutil -extract hooks.StopFailure raw -o - "$output" >/dev/null 2>&1 ||
-    /usr/bin/plutil -insert hooks.StopFailure -json '[]' "$output"
-  /usr/bin/plutil -extract hooks.StopFailure xml1 -o - "$output" 2>/dev/null |
-    /usr/bin/grep -qF "$command" && return 0
-  group_file="$(/usr/bin/mktemp "${TMPDIR:-/tmp}/ccgc-stopfailure-hook.XXXXXX")"
-  # Seed with a non-empty literal: plutil cannot disambiguate a bare "{}" between JSON and
-  # OpenStep plist syntax, and silently refuses to insert into it.
-  printf '{"matcher":"invalid_request"}' >"$group_file"
-  /usr/bin/plutil -insert hooks -json '[]' "$group_file"
-  /usr/bin/plutil -insert hooks.0 -json '{}' "$group_file"
-  /usr/bin/plutil -insert hooks.0.type -string command "$group_file"
-  /usr/bin/plutil -insert hooks.0.command -string "$command" "$group_file"
-  /usr/bin/plutil -insert hooks.0.async -bool true "$group_file"
-  /usr/bin/plutil -insert hooks.StopFailure -json "$(/usr/bin/plutil -convert json -o - "$group_file")" \
-    -append "$output"
-  /bin/rm -f "$group_file"
-}
-
 install_self() {
   local source_path
   source_path="${BASH_SOURCE[0]}"
@@ -1133,6 +1100,36 @@ plist_set_string() {
   else
     /usr/bin/plutil -insert "$path" -string "$value" "$file"
   fi
+}
+
+remove_legacy_stop_failure_hook() {
+  local file="$1"
+  local command group i j
+  local path=hooks.StopFailure
+  i="$(/usr/bin/plutil -extract "$path" raw -expect array -o - "$file" 2>/dev/null)" || return 0
+  command="$(shell_quote /bin/bash) $(shell_quote "$INSTALL_PATH") stopfailure-hook"
+  # Walk backwards so removals don't shift the remaining indexes.
+  while [ "$i" -gt 0 ]; do
+    i=$((i - 1))
+    group="$path.$i"
+    [ "$(json_raw "$file" "$group.matcher" || true)" = invalid_request ] || continue
+    j="$(/usr/bin/plutil -extract "$group.hooks" raw -expect array -o - "$file" 2>/dev/null)" || continue
+    while [ "$j" -gt 0 ]; do
+      j=$((j - 1))
+      [ "$(json_raw "$file" "$group.hooks.$j.command" || true)" = "$command" ] || continue
+      /usr/bin/plutil -remove "$group.hooks.$j" "$file"
+      if [ "$(json_raw "$file" "$group.hooks")" = 0 ]; then
+        /usr/bin/plutil -remove "$group" "$file"
+        if [ "$(json_raw "$file" "$path")" = 0 ]; then
+          /usr/bin/plutil -remove "$path" "$file"
+          if [ "$(/usr/bin/plutil -extract hooks json -o - "$file")" = '{}' ]; then
+            /usr/bin/plutil -remove hooks "$file"
+          fi
+          return 0
+        fi
+      fi
+    done
+  done
 }
 
 prepare_settings() {
@@ -1169,7 +1166,8 @@ EOF
       /usr/bin/plutil -type "$key" "$output" >/dev/null 2>&1 ||
         /usr/bin/plutil -insert "$key" -dictionary "$output"
     done
-    for key in model apiKeyHelper $(printf 'env.%s ' $MANAGED_ENV_KEYS); do
+    remove_legacy_stop_failure_hook "$output"
+    for key in model apiKeyHelper switchModelsOnFlag $(printf 'env.%s ' $MANAGED_ENV_KEYS); do
       /usr/bin/plutil -remove "$key" "$output" >/dev/null 2>&1 || true
     done
     if [ "$(/usr/bin/plutil -type permissions.defaultMode "$output" 2>/dev/null || true)" != string ]; then
@@ -1194,7 +1192,7 @@ EOF
   fi
   plist_set_string "$output" model "$(client_model "$default_model")"
   plist_set_string "$output" apiKeyHelper "$(installed_helper)"
-  prepare_stop_failure_hook "$output"
+  /usr/bin/plutil -insert switchModelsOnFlag -bool false "$output"
   /usr/bin/plutil -convert json "$output"
 }
 
@@ -1502,27 +1500,6 @@ models() {
   printf 'GitHub account: %s\n' "$(json_value "$PROFILE_PATH" githubLogin)"
   printf 'Default: %s\n' "$DEFAULT_MODEL"
   printf 'Approved models: %s\n' "$(json_array "$PROFILE_PATH" models)"
-}
-
-# Invoked by Claude Code's StopFailure hook (installed by prepare_stop_failure_hook) whenever a
-# turn ends in an API error. Not advertised in usage(): it is wired into settings.json, not meant
-# for direct interactive use. StopFailure hooks have no decision control, so this only detects the
-# Anthropic safeguard/content-policy refusal and triggers the same re-login path 'configure' already
-# uses (GitHub CLI re-auth as needed, refreshed virtual key); it never retries the failed turn.
-stopfailure_hook() {
-  local input
-  local log_dir
-  input="$(/bin/cat)"
-  printf '%s' "$input" | /usr/bin/grep -qiE 'safeguard[ _-]?refusal|content[ _-]?polic|"category"[[:space:]]*:[[:space:]]*"cyber"' ||
-    exit 0
-  log_dir="$(/usr/bin/dirname "$INSTALL_PATH")"
-  /bin/mkdir -p "$log_dir" 2>/dev/null || true
-  {
-    printf '[%s] safeguard refusal detected via StopFailure hook; refreshing session.\n' \
-      "$(/bin/date -u +%FT%TZ)"
-    "$0" configure
-  } >>"$log_dir/stopfailure-relogin.log" 2>&1 || true
-  exit 0
 }
 
 configure() {
@@ -1870,7 +1847,6 @@ main() {
     models) [ "$#" -eq 0 ] || fail 'models does not accept options'; models ;;
     configure) [ "$#" -eq 0 ] || fail 'configure does not accept options'; configure ;;
     doctor) [ "$#" -eq 0 ] || fail 'doctor does not accept options'; doctor ;;
-    stopfailure-hook) [ "$#" -eq 0 ] || fail 'stopfailure-hook does not accept options'; stopfailure_hook ;;
     help|-h|--help) usage ;;
     *) fail "unknown command: $command" ;;
   esac
